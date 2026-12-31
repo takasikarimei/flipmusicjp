@@ -1,0 +1,4 @@
+*.keystore
+.keystore-pass
+build/
+dist/*.idsig
