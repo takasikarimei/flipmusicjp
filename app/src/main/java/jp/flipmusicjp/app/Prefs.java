@@ -67,9 +67,10 @@ final class Prefs {
     static int accent(Context c) { return getInt(c, "accent", -1); }
     static void setAccent(Context c, int v) { putInt(c, "accent", v); }
 
-    /** 背景: 0=純黒 1=グラデーション 2=ジャケットぼかし。 */
-    static int bgStyle(Context c) { return getInt(c, "bg_style", 1); }
-    static void setBgStyle(Context c, int v) { putInt(c, "bg_style", v); }
+    /** 背景: 0=純黒 1=グラデーション 2=ジャケットぼかし 3=ジャケット全面。
+     *  v0.3.1で全面を既定にしたためキーを変え、旧設定は引き継がない。 */
+    static int bgStyle(Context c) { return getInt(c, "bg_style2", 3); }
+    static void setBgStyle(Context c, int v) { putInt(c, "bg_style2", v); }
 
     /** ボタン形: 0=丸 1=角丸四角。 */
     static int btnShape(Context c) { return getInt(c, "btn_shape", 0); }

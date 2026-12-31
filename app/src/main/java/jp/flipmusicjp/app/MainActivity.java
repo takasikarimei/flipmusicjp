@@ -7,7 +7,11 @@ import android.content.Intent;
 import android.content.res.ColorStateList;
 import android.graphics.Bitmap;
 import android.graphics.Color;
+import android.graphics.Matrix;
 import android.graphics.Outline;
+import android.graphics.drawable.ClipDrawable;
+import android.graphics.drawable.GradientDrawable;
+import android.graphics.drawable.LayerDrawable;
 import android.media.AudioManager;
 import android.media.MediaMetadata;
 import android.media.session.MediaController;
@@ -23,6 +27,7 @@ import android.os.SystemClock;
 import android.provider.Settings;
 import android.text.TextUtils;
 import android.view.Gravity;
+import android.view.ViewGroup;
 import android.view.View;
 import android.view.ViewOutlineProvider;
 import android.view.WindowInsets;
@@ -64,11 +69,10 @@ public class MainActivity extends Activity {
     private View dimView;
     private LinearLayout content;
     private LinearLayout transportRow, volumeRow, seekBox, topRow;
-    private FrameLayout artBox;
-    private ImageView art;
-    private TextView noteMark, title, artist, elapsed, total, volLabel, status, clock;
+    private FrameLayout artWrap;
+    private TextView sourceLabel, title, artist, elapsed, total, volLabel, status, clock;
     private SeekBar seek;
-    private TransportButton prevBtn, playBtn, nextBtn;
+    private TransportButton shuffleBtn, prevBtn, playBtn, nextBtn, plusBtn;
     private Button volDownBtn, volUpBtn, actionBtn, gearBtn;
     private LinearLayout statusBox;
     private boolean coverMode = false;
@@ -163,10 +167,17 @@ public class MainActivity extends Activity {
         topRow = new LinearLayout(this);
         topRow.setOrientation(LinearLayout.HORIZONTAL);
         topRow.setGravity(Gravity.CENTER_VERTICAL);
-        clock = tv("", 17, Color.WHITE, true);
-        clock.setGravity(Gravity.LEFT | Gravity.CENTER_VERTICAL);
-        topRow.addView(clock, new LinearLayout.LayoutParams(0,
+        sourceLabel = tv("このデバイス", 13, 0xCCFFFFFF, false);
+        sourceLabel.setGravity(Gravity.LEFT | Gravity.CENTER_VERTICAL);
+        sourceLabel.setSingleLine(true);
+        sourceLabel.setEllipsize(TextUtils.TruncateAt.END);
+        topRow.addView(sourceLabel, new LinearLayout.LayoutParams(0,
                 LinearLayout.LayoutParams.WRAP_CONTENT, 1f));
+        clock = tv("", 15, Color.WHITE, true);
+        clock.setGravity(Gravity.CENTER);
+        topRow.addView(clock, new LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.WRAP_CONTENT,
+                LinearLayout.LayoutParams.WRAP_CONTENT));
         gearBtn = new Button(this);
         gearBtn.setText("設定");
         gearBtn.setTextSize(13);
@@ -179,35 +190,21 @@ public class MainActivity extends Activity {
         topRow.addView(gearBtn, new LinearLayout.LayoutParams(dp(58), dp(34)));
         content.addView(topRow);
 
-        // アルバムアート（角丸クリップ、残りスペースを使う）
-        artBox = new FrameLayout(this);
-        artBox.setClipToOutline(true);
-        artBox.setOutlineProvider(new ViewOutlineProvider() {
-            @Override public void getOutline(View view, Outline outline) {
-                outline.setRoundRect(0, 0, view.getWidth(), view.getHeight(), dp(22));
-            }
-        });
-        artBox.setElevation(dp(6));
-        noteMark = tv("♪", 64, 0x66FFFFFF, false);
-        artBox.addView(noteMark, new FrameLayout.LayoutParams(
-                FrameLayout.LayoutParams.MATCH_PARENT, FrameLayout.LayoutParams.MATCH_PARENT));
-        art = new ImageView(this);
-        art.setScaleType(ImageView.ScaleType.CENTER_CROP);
-        artBox.addView(art, new FrameLayout.LayoutParams(
-                FrameLayout.LayoutParams.MATCH_PARENT, FrameLayout.LayoutParams.MATCH_PARENT));
-        LinearLayout.LayoutParams artLp = new LinearLayout.LayoutParams(
+        // ジャケットは背景に全面表示するので、ここは余白（ステータス表示場所）
+        artWrap = new FrameLayout(this);
+        artWrap.setClipChildren(false);
+        LinearLayout.LayoutParams wrapLp = new LinearLayout.LayoutParams(
                 LinearLayout.LayoutParams.MATCH_PARENT, 0, 1f);
-        artLp.setMargins(0, dp(4), 0, dp(8));
-        content.addView(artBox, artLp);
+        content.addView(artWrap, wrapLp);
 
-        title = tv("再生中の曲なし", 22, Color.WHITE, true);
+        title = tv("再生中の曲なし", 27, Color.WHITE, true);
         title.setSingleLine(true);
         title.setEllipsize(TextUtils.TruncateAt.MARQUEE);
         title.setMarqueeRepeatLimit(-1);
         title.setSelected(true);
         content.addView(title);
 
-        artist = tv("", 14, 0xB3FFFFFF, false);
+        artist = tv("", 15, 0xD9FFFFFF, false);
         artist.setSingleLine(true);
         artist.setEllipsize(TextUtils.TruncateAt.MARQUEE);
         artist.setMarqueeRepeatLimit(-1);
@@ -276,25 +273,33 @@ public class MainActivity extends Activity {
                 FrameLayout.LayoutParams.MATCH_PARENT,
                 FrameLayout.LayoutParams.WRAP_CONTENT, Gravity.BOTTOM);
         sbLp.setMargins(dp(10), 0, dp(10), dp(10));
-        artBox.addView(statusBox, sbLp);
+        artWrap.addView(statusBox, sbLp);
         this.statusBox = statusBox;
 
         // トランスポート
         transportRow = new LinearLayout(this);
         transportRow.setOrientation(LinearLayout.HORIZONTAL);
         transportRow.setGravity(Gravity.CENTER);
+        shuffleBtn = new TransportButton(this, 3, "シャッフル");
+        shuffleBtn.setOnClickListener(v -> onShuffle());
         prevBtn = new TransportButton(this, 0, "前の曲");
         prevBtn.setOnClickListener(v -> cmd(0));
         playBtn = new TransportButton(this, 1, "再生");
         playBtn.setOnClickListener(v -> cmd(1));
         nextBtn = new TransportButton(this, 2, "次の曲");
         nextBtn.setOnClickListener(v -> cmd(2));
+        plusBtn = new TransportButton(this, 4, "ライブラリに追加");
+        plusBtn.setOnClickListener(v -> onPlus());
+        transportRow.addView(shuffleBtn, new LinearLayout.LayoutParams(0,
+                LinearLayout.LayoutParams.MATCH_PARENT, 0.8f));
         transportRow.addView(prevBtn, new LinearLayout.LayoutParams(0,
                 LinearLayout.LayoutParams.MATCH_PARENT, 1f));
         transportRow.addView(playBtn, new LinearLayout.LayoutParams(0,
-                LinearLayout.LayoutParams.MATCH_PARENT, 1.25f));
+                LinearLayout.LayoutParams.MATCH_PARENT, 1.3f));
         transportRow.addView(nextBtn, new LinearLayout.LayoutParams(0,
                 LinearLayout.LayoutParams.MATCH_PARENT, 1f));
+        transportRow.addView(plusBtn, new LinearLayout.LayoutParams(0,
+                LinearLayout.LayoutParams.MATCH_PARENT, 0.8f));
         content.addView(transportRow);
 
         // 音量
@@ -306,13 +311,13 @@ public class MainActivity extends Activity {
         volUpBtn = pillButton("＋", v -> volume(true));
         volUpBtn.setContentDescription("音量を上げる");
         volLabel = tv("", 13, 0xCCFFFFFF, false);
-        volumeRow.addView(volDownBtn, new LinearLayout.LayoutParams(0, dp(40), 1f));
+        volumeRow.addView(volDownBtn, new LinearLayout.LayoutParams(0, dp(32), 1f));
         volumeRow.addView(volLabel, new LinearLayout.LayoutParams(0,
                 LinearLayout.LayoutParams.WRAP_CONTENT, 1.1f));
-        volumeRow.addView(volUpBtn, new LinearLayout.LayoutParams(0, dp(40), 1f));
+        volumeRow.addView(volUpBtn, new LinearLayout.LayoutParams(0, dp(32), 1f));
         LinearLayout.LayoutParams volLp = new LinearLayout.LayoutParams(
                 LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT);
-        volLp.setMargins(0, dp(6), 0, 0);
+        volLp.setMargins(0, dp(4), 0, 0);
         content.addView(volumeRow, volLp);
 
         buildSheet();
@@ -321,7 +326,7 @@ public class MainActivity extends Activity {
         // ウィンドウサイズでカバー画面判定＋余白調整
         root.addOnLayoutChangeListener((v, l, t, r, b, ol, ot, orr, ob) -> {
             int w = r - l, h = b - t;
-            if (w > 0 && h > 0) applyWindowShape(w, h);
+            if (w > 0 && h > 0) { applyWindowShape(w, h); updateBgMatrix(); }
         });
         root.setOnApplyWindowInsetsListener((v, insets) -> {
             insetL = insets.getSystemWindowInsetLeft();
@@ -399,44 +404,48 @@ public class MainActivity extends Activity {
         int bgStyle = Prefs.bgStyle(this);
 
         // 背景
-        if (bgStyle == 0) {
+        if (bgStyle == 3 && currentArt != null) {
+            // ジャケット全面: 画面いっぱいに敷き、下部スクリムで文字を読ませる
+            bgView.setBackgroundColor(Color.BLACK);
+            bgView.setScaleType(ImageView.ScaleType.MATRIX);
+            bgView.setImageBitmap(currentArt);
+            updateBgMatrix();
+            dimView.setBackground(scrim());
+        } else if (bgStyle == 2 && currentArt != null) {
+            bgView.setBackgroundColor(Color.BLACK);
+            bgView.setScaleType(ImageView.ScaleType.CENTER_CROP);
+            bgView.setImageBitmap(blurred(currentArt));
+            dimView.setBackground(scrim());
+        } else if (bgStyle == 0) {
             bgView.setImageDrawable(null);
             bgView.setBackgroundColor(Color.BLACK);
             dimView.setBackgroundColor(Color.TRANSPARENT);
-        } else if (bgStyle == 2 && currentArt != null) {
-            bgView.setBackgroundColor(Color.BLACK);
-            bgView.setImageBitmap(blurred(currentArt));
-            dimView.setBackgroundColor(0x8C000000);
         } else {
             bgView.setImageDrawable(null);
             bgView.setBackground(Appearance.gradient(theme.bgTop, theme.bgBottom, 0));
             dimView.setBackgroundColor(Color.TRANSPARENT);
         }
 
-        // アートプレースホルダー
-        artBox.setBackground(Appearance.gradient(
-                Appearance.withAlpha(theme.secondary, 60),
-                Appearance.withAlpha(accent, 90), dp(22)));
-        noteMark.setTextColor(Appearance.withAlpha(accent, 170));
-
         // テキスト
-        float[] titleSp = {18f, 22f, 27f};
+        float[] titleSp = {22f, 27f, 32f};
         title.setTextSize(titleSp[Math.max(0, Math.min(2, Prefs.titleSize(this)))]);
         artist.setVisibility(Prefs.showArtist(this) ? View.VISIBLE : View.GONE);
         clock.setVisibility(Prefs.showClock(this) ? View.VISIBLE : View.INVISIBLE);
         seekBox.setVisibility(Prefs.showSeek(this) ? View.VISIBLE : View.GONE);
         volumeRow.setVisibility(Prefs.showVolume(this) ? View.VISIBLE : View.GONE);
 
-        // シークバー
-        seek.setProgressTintList(ColorStateList.valueOf(accent));
-        seek.setThumbTintList(ColorStateList.valueOf(accent));
-        seek.setProgressBackgroundTintList(ColorStateList.valueOf(0x40FFFFFF));
+        // シークバー（太い丸バー＋光るつまみ）
+        seek.setProgressDrawable(makeSeekDrawable(accent));
+        seek.setThumb(makeThumb(accent));
+        seek.setThumbOffset(dp(11));
 
         // ボタン
         int shape = Prefs.btnShape(this);
+        shuffleBtn.setStyle(accent, shape, false);
         prevBtn.setStyle(accent, shape, false);
         playBtn.setStyle(accent, shape, true);
         nextBtn.setStyle(accent, shape, false);
+        plusBtn.setStyle(accent, shape, false);
         float[] btnH = {62f, 78f, 94f};
         int th = dp(btnH[Math.max(0, Math.min(2, Prefs.btnSize(this)))]);
         LinearLayout.LayoutParams tLp = (LinearLayout.LayoutParams) transportRow.getLayoutParams();
@@ -463,6 +472,120 @@ public class MainActivity extends Activity {
             return Bitmap.createScaledBitmap(src, w, h, true);
         } catch (Exception e) {
             return src;
+        }
+    }
+
+
+    /** 下部ほど濃いスクリム（全面ジャケット時の文字可読性用）。 */
+    private GradientDrawable scrim() {
+        return new GradientDrawable(GradientDrawable.Orientation.TOP_BOTTOM,
+                new int[]{0x33000000, 0x1A000000, 0x8C000000, 0xC7000000});
+    }
+
+    /** 全面ジャケットの配置: 画面を覆い、顔が切れにくいよう上寄せでクロップ。 */
+    private void updateBgMatrix() {
+        if (bgView == null || currentArt == null
+                || Prefs.bgStyle(this) != 3) return;
+        int w = bgView.getWidth(), h = bgView.getHeight();
+        if (w <= 0 || h <= 0) return;
+        float bw = currentArt.getWidth(), bh = currentArt.getHeight();
+        if (bw <= 0 || bh <= 0) return;
+        float scale = Math.max(w / bw, h / bh);
+        float dx = (w - bw * scale) / 2f;
+        float dy = -(bh * scale - h) * 0.22f; // 上寄せ（顔を残す）
+        Matrix m = new Matrix();
+        m.setScale(scale, scale);
+        m.postTranslate(dx, dy);
+        bgView.setImageMatrix(m);
+    }
+
+    private LayerDrawable makeSeekDrawable(int accent) {
+        GradientDrawable bg = new GradientDrawable();
+        bg.setColor(0x40FFFFFF);
+        bg.setCornerRadius(dp(3));
+        bg.setSize(0, dp(6));
+        GradientDrawable fg = new GradientDrawable();
+        fg.setColor(accent);
+        fg.setCornerRadius(dp(3));
+        fg.setSize(0, dp(6));
+        ClipDrawable clip = new ClipDrawable(fg, Gravity.LEFT,
+                ClipDrawable.HORIZONTAL);
+        LayerDrawable layers = new LayerDrawable(
+                new android.graphics.drawable.Drawable[]{bg, clip});
+        layers.setId(0, android.R.id.background);
+        layers.setId(1, android.R.id.progress);
+        return layers;
+    }
+
+    private LayerDrawable makeThumb(int accent) {
+        GradientDrawable glow = new GradientDrawable();
+        glow.setShape(GradientDrawable.OVAL);
+        glow.setColor(Appearance.withAlpha(accent, 90));
+        glow.setSize(dp(22), dp(22));
+        GradientDrawable core = new GradientDrawable();
+        core.setShape(GradientDrawable.OVAL);
+        core.setColor(accent);
+        core.setSize(dp(14), dp(14));
+        LayerDrawable layers = new LayerDrawable(
+                new android.graphics.drawable.Drawable[]{glow, core});
+        layers.setLayerInset(1, dp(4), dp(4), dp(4), dp(4));
+        return layers;
+    }
+
+    private void updateSourceLabel() {
+        if (sourceLabel == null) return;
+        String label = "このデバイス";
+        if (controller != null) {
+            try {
+                String pkg = controller.getPackageName();
+                CharSequence l = getPackageManager()
+                        .getApplicationLabel(getPackageManager().getApplicationInfo(pkg, 0));
+                if (l != null && l.length() > 0) label = l.toString();
+            } catch (Exception ignored) {}
+        }
+        sourceLabel.setText(label);
+    }
+
+    /** セッションのカスタムアクションからキーワード一致を探して実行。 */
+    private boolean invokeCustomAction(String[] keywords) {
+        if (controller == null) return false;
+        try {
+            PlaybackState s = controller.getPlaybackState();
+            if (s == null || s.getCustomActions() == null) return false;
+            for (PlaybackState.CustomAction a : s.getCustomActions()) {
+                String hay = ((a.getAction() != null ? a.getAction() : "") + " "
+                        + (a.getName() != null ? a.getName() : ""))
+                        .toLowerCase(Locale.ROOT);
+                if (hay.contains("dislike") || hay.contains("unlike")
+                        || hay.contains("remove")) continue;
+                for (String k : keywords) {
+                    if (hay.contains(k)) {
+                        controller.getTransportControls().sendCustomAction(a, null);
+                        return true;
+                    }
+                }
+            }
+        } catch (Exception ignored) {}
+        return false;
+    }
+
+    private void onShuffle() {
+        if (controller == null) { refreshController(); return; }
+        // フレームワークにはシャッフルAPIがないためカスタムアクション経由のみ
+        if (invokeCustomAction(new String[]{"shuffle", "シャッフル"})) {
+            shuffleBtn.setActive(!shuffleBtn.isActive());
+        } else {
+            toast("このアプリではシャッフルを使えません");
+        }
+    }
+
+    private void onPlus() {
+        if (controller == null) { refreshController(); return; }
+        if (invokeCustomAction(new String[]{"like", "favorite", "favourite",
+                "add_to", "add to", "library", "heart", "いいね", "お気に入り", "追加"})) {
+            toast("追加しました");
+        } else {
+            toast("このアプリでは使えません");
         }
     }
 
@@ -684,9 +807,11 @@ public class MainActivity extends Activity {
 
         // 背景
         sheetContent.addView(sectionLabel("背景"));
-        addChips(sheetContent, new String[]{"グラデーション", "ジャケットぼかし", "純黒"},
+        addChips(sheetContent,
+                new String[]{"ジャケット全面", "ジャケットぼかし", "グラデーション", "純黒"},
                 bgChipIndex(), idx -> {
-                    Prefs.setBgStyle(this, idx == 0 ? 1 : (idx == 1 ? 2 : 0));
+                    int[] styles = {3, 2, 1, 0};
+                    Prefs.setBgStyle(this, styles[idx]);
                     applyAppearance();
                     rebuildSettingsKeepingScroll();
                 });
@@ -771,7 +896,7 @@ public class MainActivity extends Activity {
 
     private int bgChipIndex() {
         int s = Prefs.bgStyle(this);
-        return s == 1 ? 0 : (s == 2 ? 1 : 2);
+        return s == 3 ? 0 : (s == 2 ? 1 : (s == 1 ? 2 : 3));
     }
 
     // ---------- セッション管理 ----------
@@ -841,6 +966,8 @@ public class MainActivity extends Activity {
             try { controller.unregisterCallback(cb); } catch (Exception ignored) {}
         }
         controller = c;
+        if (shuffleBtn != null) shuffleBtn.setActive(false);
+        updateSourceLabel();
         if (controller != null) {
             try {
                 controller.registerCallback(cb, handler);
@@ -861,9 +988,8 @@ public class MainActivity extends Activity {
     private void clearTrackUi() {
         title.setText("再生中の曲なし");
         artist.setText("");
-        art.setImageBitmap(null);
         currentArt = null;
-        if (Prefs.bgStyle(this) == 2) applyAppearance();
+        if (Prefs.bgStyle(this) >= 2) applyAppearance();
         durationMs = 0;
         seek.setProgress(0);
         elapsed.setText("0:00"); total.setText("0:00");
@@ -990,8 +1116,7 @@ public class MainActivity extends Activity {
             } catch (Exception ignored) {}
         }
         currentArt = bmp;
-        art.setImageBitmap(bmp);
-        if (Prefs.bgStyle(this) == 2) applyAppearance();
+        if (Prefs.bgStyle(this) >= 2) applyAppearance();
         updateProgress();
         MusicWidgetProvider.updateAll(this);
     }

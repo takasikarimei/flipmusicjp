@@ -35,72 +35,79 @@ THEMES = [
 
 W, H = 720, 748
 for fname, name, accent, top, bottom, secondary in THEMES:
-    screen = gradient(W, H, top, bottom)
+    # ジャケット全面（イメージ用のグラデーション＋大きな音符）
+    screen = gradient(W, H, tuple(min(255, c + 60) for c in secondary),
+                      tuple(max(0, c - 20) for c in accent))
+    d = ImageDraw.Draw(screen, "RGBA")
+    d.ellipse([W*0.18, H*0.06, W*0.82, H*0.06 + W*0.64], fill=(255,255,255,36))
+    d.text((W/2, H*0.30), "♪", font=font(300), fill=(255,255,255,215), anchor="mm")
+    # スクリム（下部ほど濃く）
+    scrim = Image.new("RGBA", (W, H), (0,0,0,0))
+    sd = ImageDraw.Draw(scrim)
+    for y in range(H):
+        t = y / H
+        a = int(40 + 190 * max(0.0, (t - 0.35) / 0.65) ** 1.4)
+        sd.line([(0, y), (W, y)], fill=(0, 0, 0, a))
+    screen = Image.alpha_composite(screen.convert("RGBA"), scrim).convert("RGB")
     d = ImageDraw.Draw(screen, "RGBA")
     pad = 28
     cam = 108  # 右下カメラ部を避ける余白
-    # 時計＋歯車
-    d.text((pad, 18), "23:04", font=font(34, True), fill=(255, 255, 255))
-    d.rounded_rectangle([W - pad - 116, 14, W - pad, 82], 34, fill=(255, 255, 255, 38))
-    d.text((W - pad - 58, 48), "設定", font=font(30), fill=(255, 255, 255), anchor="mm")
-    # アート
-    ax0, ay0, ax1, ay1 = pad, 84, W - pad, 392
-    art = gradient(ax1 - ax0, ay1 - ay0,
-                   tuple(min(255, c + 40) for c in secondary),
-                   tuple(max(0, c - 30) for c in accent))
-    screen.paste(art, (ax0, ay0), rounded_mask(ax1 - ax0, ay1 - ay0, 44))
-    d = ImageDraw.Draw(screen, "RGBA")
-    d.text(((ax0 + ax1) / 2, (ay0 + ay1) / 2), "♪", font=font(150),
-           fill=(255, 255, 255, 200), anchor="mm")
+    # 上段: ソース名＋時計＋設定
+    d.text((pad, 30), "Spotify", font=font(27), fill=(255,255,255,210))
+    d.text((W/2, 30), "23:04", font=font(30, True), fill=(255,255,255), anchor="ma")
+    d.rounded_rectangle([W - pad - 104, 16, W - pad, 74], 29, fill=(255,255,255,38))
+    d.text((W - pad - 52, 45), "設定", font=font(27), fill=(255,255,255), anchor="mm")
     # 曲名・アーティスト
-    d.text((W / 2, 428), "夜明けのメロディ", font=font(42, True),
-           fill=(255, 255, 255), anchor="mm")
-    d.text((W / 2, 472), "サンプル・アーティスト", font=font(27),
-           fill=(255, 255, 255, 180), anchor="mm")
-    # 進行バー
-    sy = 512
-    d.rounded_rectangle([pad + 8, sy, W - pad - 8, sy + 8], 4, fill=(255, 255, 255, 64))
-    px = pad + 8 + (W - pad * 2 - 16) * 0.42
-    d.rounded_rectangle([pad + 8, sy, px, sy + 8], 4, fill=accent)
-    d.ellipse([px - 11, sy - 7, px + 11, sy + 15], fill=accent)
-    d.text((pad + 8, sy + 22), "1:23", font=font(23), fill=(255, 255, 255, 160))
-    d.text((W - pad - 8, sy + 22), "3:45", font=font(23),
-           fill=(255, 255, 255, 160), anchor="ra")
-    # トランスポート（右下カメラを避けて左寄せ）
-    cy = 616
+    d.text((W/2, 448), "夜明けのメロディ", font=font(48, True),
+           fill=(255,255,255), anchor="mm")
+    d.text((W/2, 496), "サンプル・アーティスト", font=font(28),
+           fill=(255,255,255,220), anchor="mm")
+    # 進行バー（太い丸バー＋光るつまみ）
+    sy = 534
+    d.rounded_rectangle([pad+8, sy, W-pad-8, sy+11], 6, fill=(255,255,255,70))
+    px = pad+8 + (W-pad*2-16)*0.42
+    d.rounded_rectangle([pad+8, sy, px, sy+11], 6, fill=accent)
+    d.ellipse([px-19, sy-14, px+19, sy+25], fill=accent+(110,))
+    d.ellipse([px-12, sy-7, px+12, sy+18], fill=accent)
+    d.text((pad+8, sy+26), "1:23", font=font(23), fill=(255,255,255,190))
+    d.text((W-pad-8, sy+26), "3:45", font=font(23), fill=(255,255,255,190), anchor="ra")
+    # コントロール5つ: シャッフル 前へ 再生 次へ ＋
+    cy = 632
     usable = W - pad - cam
-    centers = [pad + usable * 0.17, pad + usable * 0.50, pad + usable * 0.83]
-    radii = [56, 72, 56]
+    centers = [pad + usable*f for f in (0.10, 0.30, 0.52, 0.74, 0.92)]
+    radii = [40, 50, 64, 50, 40]
     for i, (cx, r) in enumerate(zip(centers, radii)):
-        if i == 1:
-            d.ellipse([cx - r - 8, cy - r - 8, cx + r + 8, cy + r + 8],
-                      fill=accent + (70,))
-            d.ellipse([cx - r, cy - r, cx + r, cy + r], fill=accent)
-            icon = (17, 17, 17)
-            d.rounded_rectangle([cx - 26, cy - 34, cx - 8, cy + 34], 7, fill=icon)
-            d.rounded_rectangle([cx + 8, cy - 34, cx + 26, cy + 34], 7, fill=icon)
+        if i == 2:
+            d.ellipse([cx-r-8, cy-r-8, cx+r+8, cy+r+8], fill=accent+(80,))
+            d.ellipse([cx-r, cy-r, cx+r, cy+r], fill=accent)
+            icon = (17,17,17)
+            d.rounded_rectangle([cx-23, cy-30, cx-7, cy+30], 6, fill=icon)
+            d.rounded_rectangle([cx+7, cy-30, cx+23, cy+30], 6, fill=icon)
+            continue
+        d.ellipse([cx-r, cy-r, cx+r, cy+r], fill=(255,255,255,42),
+                  outline=(255,255,255,60), width=2)
+        if i == 0:  # シャッフル
+            d.line([(cx-18, cy-13), (cx+8, cy+13)], fill=(255,255,255), width=6)
+            d.line([(cx-18, cy+13), (cx+8, cy-13)], fill=(255,255,255), width=6)
+            d.polygon([(cx+20, cy-13), (cx+4, cy-21), (cx+4, cy-5)], fill=(255,255,255))
+            d.polygon([(cx+20, cy+13), (cx+4, cy+5), (cx+4, cy+21)], fill=(255,255,255))
+        elif i == 4:  # ＋
+            d.rounded_rectangle([cx-4, cy-17, cx+4, cy+17], 3, fill=(255,255,255))
+            d.rounded_rectangle([cx-17, cy-4, cx+17, cy+4], 3, fill=(255,255,255))
         else:
-            d.ellipse([cx - r, cy - r, cx + r, cy + r], fill=(255, 255, 255, 38),
-                      outline=(255, 255, 255, 51), width=2)
-            s = 30
-            if i == 0:
-                d.rounded_rectangle([cx - s - 4, cy - s, cx - s + 8, cy + s], 5,
-                                    fill=(255, 255, 255))
-                d.polygon([(cx - 24, cy), (cx + 16, cy - s), (cx + 16, cy + s)],
-                          fill=(255, 255, 255))
+            s2 = 26
+            if i == 1:
+                d.rounded_rectangle([cx-s2-3, cy-s2, cx-s2+7, cy+s2], 4, fill=(255,255,255))
+                d.polygon([(cx-20, cy), (cx+14, cy-s2), (cx+14, cy+s2)], fill=(255,255,255))
             else:
-                d.rounded_rectangle([cx + s - 8, cy - s, cx + s + 4, cy + s], 5,
-                                    fill=(255, 255, 255))
-                d.polygon([(cx + 24, cy), (cx - 16, cy - s), (cx - 16, cy + s)],
-                          fill=(255, 255, 255))
-    # 音量ピル
-    vy = 700
-    for x0, x1, label in [(pad, pad + 190, "−"), (pad + 330, pad + 520, "＋")]:
-        d.rounded_rectangle([x0, vy - 24, x1, vy + 24], 24, fill=(255, 255, 255, 38))
-        d.text(((x0 + x1) / 2, vy), label, font=font(36), fill=(255, 255, 255),
-               anchor="mm")
-    d.text((pad + 260, vy), "音量 50%", font=font(25), fill=(255, 255, 255, 210),
-           anchor="mm")
+                d.rounded_rectangle([cx+s2-7, cy-s2, cx+s2+3, cy+s2], 4, fill=(255,255,255))
+                d.polygon([(cx+20, cy), (cx-14, cy-s2), (cx-14, cy+s2)], fill=(255,255,255))
+    # 音量（コンパクト）
+    vy = 712
+    for x0, x1, label in [(pad, pad+170, "−"), (pad+300, pad+470, "＋")]:
+        d.rounded_rectangle([x0, vy-20, x1, vy+20], 20, fill=(255,255,255,38))
+        d.text(((x0+x1)/2, vy), label, font=font(32), fill=(255,255,255), anchor="mm")
+    d.text((pad+235, vy), "音量 50%", font=font(24), fill=(255,255,255,215), anchor="mm")
 
     # デバイス外形（角丸＋右下カメラ）
     canvas = Image.new("RGBA", (W + 80, H + 130), (0, 0, 0, 0))
