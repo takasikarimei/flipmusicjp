@@ -11,7 +11,10 @@ import android.media.MediaMetadata;
 import android.media.session.MediaController;
 import android.media.session.MediaSessionManager;
 import android.media.session.PlaybackState;
+import android.net.Uri;
+import android.os.Build;
 import android.os.Bundle;
+import android.os.PowerManager;
 import android.os.Handler;
 import android.os.Looper;
 import android.os.SystemClock;
@@ -21,6 +24,7 @@ import android.view.Gravity;
 import android.view.View;
 import android.view.WindowManager;
 import android.widget.Button;
+import android.widget.CheckBox;
 import android.widget.FrameLayout;
 import android.widget.ImageView;
 import android.widget.LinearLayout;
@@ -37,11 +41,21 @@ import java.util.Locale;
  * 大きなボタンで操作する。ファイル再生はしない。
  */
 public class MainActivity extends Activity {
+    static final String EXTRA_AUTO_SHOW = "auto_show";
+    private static volatile boolean foreground = false;
+
+    static boolean isForeground() { return foreground; }
+
     private ImageView art;
     private TextView title, artist, elapsed, total, volLabel, status;
     private SeekBar seek;
     private Button playBtn, actionBtn;
     private LinearLayout controls;
+    private LinearLayout settingsPanel;
+    private CheckBox autoShowCheck, onlyPlayingCheck;
+    private Button overlayBtn;
+    private TextView settingsNote;
+    private boolean suppressToggleEvents = false;
 
     private MediaSessionManager msm;
     private MediaController controller;
@@ -79,6 +93,11 @@ public class MainActivity extends Activity {
     @Override protected void onCreate(Bundle b) {
         super.onCreate(b);
         getWindow().addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON);
+        if (Build.VERSION.SDK_INT >= 27) {
+            // ロック画面（カバー画面）の上に出せるようにする
+            setShowWhenLocked(true);
+            setTurnScreenOn(true);
+        }
         msm = (MediaSessionManager) getSystemService(Context.MEDIA_SESSION_SERVICE);
         audio = (AudioManager) getSystemService(Context.AUDIO_SERVICE);
         buildUi();
@@ -190,6 +209,64 @@ public class MainActivity extends Activity {
                 LinearLayout.LayoutParams.MATCH_PARENT,
                 LinearLayout.LayoutParams.WRAP_CONTENT));
 
+        // 設定（自動表示）ボタン＋パネル
+        Button settingsBtn = new Button(this);
+        settingsBtn.setText("⚙ 自動表示の設定");
+        settingsBtn.setTextSize(14);
+        settingsBtn.setAllCaps(false);
+        settingsBtn.setMinHeight(0); settingsBtn.setMinimumHeight(0);
+        settingsBtn.setTextColor(Color.rgb(200, 200, 200));
+        settingsBtn.setBackgroundColor(Color.rgb(24, 24, 24));
+        settingsBtn.setOnClickListener(v -> {
+            boolean show = settingsPanel.getVisibility() != View.VISIBLE;
+            settingsPanel.setVisibility(show ? View.VISIBLE : View.GONE);
+            if (show) refreshSettingsUi();
+        });
+        root.addView(settingsBtn, new LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.MATCH_PARENT,
+                LinearLayout.LayoutParams.WRAP_CONTENT));
+
+        settingsPanel = new LinearLayout(this);
+        settingsPanel.setOrientation(LinearLayout.VERTICAL);
+        settingsPanel.setBackgroundColor(Color.rgb(16, 16, 16));
+        settingsPanel.setPadding(10, 6, 10, 8);
+        settingsPanel.setVisibility(View.GONE);
+
+        autoShowCheck = new CheckBox(this);
+        autoShowCheck.setText("カバー画面を点けたら自動で表示");
+        autoShowCheck.setTextColor(Color.WHITE);
+        autoShowCheck.setTextSize(15);
+        autoShowCheck.setChecked(Prefs.autoShow(this));
+        autoShowCheck.setOnCheckedChangeListener((v, checked) -> {
+            if (!suppressToggleEvents) onAutoShowToggled(checked);
+        });
+        settingsPanel.addView(autoShowCheck);
+
+        onlyPlayingCheck = new CheckBox(this);
+        onlyPlayingCheck.setText("再生中のみ表示（おすすめ）");
+        onlyPlayingCheck.setTextColor(Color.WHITE);
+        onlyPlayingCheck.setTextSize(15);
+        onlyPlayingCheck.setChecked(Prefs.onlyPlaying(this));
+        onlyPlayingCheck.setOnCheckedChangeListener((v, checked) -> {
+            if (!suppressToggleEvents) Prefs.setOnlyPlaying(this, checked);
+        });
+        settingsPanel.addView(onlyPlayingCheck);
+
+        settingsNote = tv("", 13, Color.rgb(255, 200, 90), false);
+        settingsNote.setGravity(Gravity.LEFT);
+        settingsPanel.addView(settingsNote);
+
+        overlayBtn = new Button(this);
+        overlayBtn.setText("「他のアプリの上に表示」を許可する");
+        overlayBtn.setTextSize(15);
+        overlayBtn.setAllCaps(false);
+        overlayBtn.setOnClickListener(v -> openOverlaySettings());
+        settingsPanel.addView(overlayBtn, new LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.MATCH_PARENT,
+                LinearLayout.LayoutParams.WRAP_CONTENT));
+
+        root.addView(settingsPanel);
+
         // 操作ボタン群
         controls = new LinearLayout(this);
         controls.setOrientation(LinearLayout.VERTICAL);
@@ -238,6 +315,13 @@ public class MainActivity extends Activity {
     @Override protected void onResume() {
         super.onResume();
         resumed = true;
+        foreground = true;
+        // 待機サービスがOSに止められていたら復活させる
+        if (Prefs.autoShow(this)) AutoShowService.start(this);
+        if (settingsPanel != null
+                && settingsPanel.getVisibility() == View.VISIBLE) {
+            refreshSettingsUi();
+        }
         try {
             msm.addOnActiveSessionsChangedListener(sessionsListener,
                     new ComponentName(this, MediaListener.class), handler);
@@ -249,6 +333,14 @@ public class MainActivity extends Activity {
     @Override protected void onPause() {
         super.onPause();
         resumed = false;
+        foreground = false;
+        // 画面が点いたまま離れた＝ユーザーの操作。30秒間は自動表示しない。
+        try {
+            PowerManager pm = (PowerManager) getSystemService(Context.POWER_SERVICE);
+            if (pm != null && pm.isInteractive() && !isChangingConfigurations()) {
+                Prefs.recordManualExit(this);
+            }
+        } catch (Exception ignored) {}
         handler.removeCallbacksAndMessages(null);
         try { msm.removeOnActiveSessionsChangedListener(sessionsListener); }
         catch (Exception ignored) {}
@@ -418,12 +510,14 @@ public class MainActivity extends Activity {
         }
         art.setImageBitmap(bmp);
         updateProgress();
+        MusicWidgetProvider.updateAll(this);
     }
 
     private void showState(PlaybackState s) {
         boolean playing = s != null && s.getState() == PlaybackState.STATE_PLAYING;
         playBtn.setText(playing ? "⏸" : "▶");
         updateProgress();
+        MusicWidgetProvider.updateAll(this);
     }
 
     private void updateProgress() {
@@ -493,6 +587,70 @@ public class MainActivity extends Activity {
             int max = audio.getStreamMaxVolume(AudioManager.STREAM_MUSIC);
             volLabel.setText(max > 0 ? "音量 " + (cur * 100 / max) + "%" : "");
         } catch (Exception ignored) {}
+    }
+
+    // ---------- 自動表示設定 ----------
+    private boolean canDrawOverlays() {
+        try { return Settings.canDrawOverlays(this); }
+        catch (Exception e) { return false; }
+    }
+
+    private void refreshSettingsUi() {
+        if (autoShowCheck == null) return;
+        suppressToggleEvents = true;
+        autoShowCheck.setChecked(Prefs.autoShow(this));
+        onlyPlayingCheck.setChecked(Prefs.onlyPlaying(this));
+        suppressToggleEvents = false;
+        boolean overlay = canDrawOverlays();
+        overlayBtn.setVisibility(overlay ? View.GONE : View.VISIBLE);
+        if (Prefs.autoShow(this) && !overlay) {
+            settingsNote.setText("自動表示には「他のアプリの上に表示」許可が必要です。"
+                    + "下のボタンから許可してください。");
+        } else if (Prefs.autoShow(this)) {
+            settingsNote.setText("自動表示ON: 閉じた状態で画面を点けると表示します。"
+                    + "自分で閉じた直後30秒は表示しません。");
+        } else {
+            settingsNote.setText("ONにすると、閉じた状態でカバー画面を点けたときに"
+                    + "自動でこの画面が出ます。待機中は通知が1つ表示されます。");
+        }
+    }
+
+    private void onAutoShowToggled(boolean checked) {
+        Prefs.setAutoShow(this, checked);
+        if (checked) {
+            if (Build.VERSION.SDK_INT >= 33
+                    && checkSelfPermission(android.Manifest.permission.POST_NOTIFICATIONS)
+                            != android.content.pm.PackageManager.PERMISSION_GRANTED) {
+                try {
+                    requestPermissions(new String[]{
+                            android.Manifest.permission.POST_NOTIFICATIONS}, 2);
+                } catch (Exception ignored) {}
+            }
+            AutoShowService.start(this);
+            if (!canDrawOverlays()) {
+                toast("「他のアプリの上に表示」許可が必要です");
+            } else {
+                toast("自動表示をONにしました");
+            }
+        } else {
+            AutoShowService.stop(this);
+            toast("自動表示をOFFにしました");
+        }
+        refreshSettingsUi();
+    }
+
+    private void openOverlaySettings() {
+        try {
+            Intent i = new Intent(Settings.ACTION_MANAGE_OVERLAY_PERMISSION,
+                    Uri.parse("package:" + getPackageName()));
+            startActivity(i);
+        } catch (Exception e) {
+            try {
+                startActivity(new Intent(Settings.ACTION_MANAGE_OVERLAY_PERMISSION));
+            } catch (Exception ex) {
+                toast("設定を開けませんでした");
+            }
+        }
     }
 
     private void toast(String s) { Toast.makeText(this, s, Toast.LENGTH_SHORT).show(); }

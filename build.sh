@@ -2,14 +2,15 @@
 set -euo pipefail
 ROOT="$(cd "$(dirname "$0")" && pwd)"
 ANDROID_JAR="${ANDROID_JAR:-$HOME/workspace/framejp/tools/android-35/android.jar}"
-SRC="$ROOT/app/src/main"; BUILD="$ROOT/build"; OUT="${OUT:-$ROOT/dist/FlipMusicJP-v0.1.0.apk}"
+SRC="$ROOT/app/src/main"; BUILD="$ROOT/build"; OUT="${OUT:-$ROOT/dist/FlipMusicJP-v0.2.0.apk}"
 KEYSTORE="${KEYSTORE:-$ROOT/flipmusicjp-release.keystore}"; KEY_ALIAS="${KEY_ALIAS:-flipmusicjp}"
 export JAVA_HOME="${JAVA_HOME:-$HOME/workspace/tools/jdk-17.0.21.1+2}"
 export PATH="$JAVA_HOME/bin:$HOME/workspace/tools/android-15:$PATH"
 : "${KEYSTORE_PASS:?KEYSTORE_PASS required}"
 rm -rf "$BUILD"; mkdir -p "$BUILD/classes" "$BUILD/dex" "$(dirname "$OUT")"
-aapt2 link -o "$BUILD/base.apk" -I "$ANDROID_JAR" --manifest "$SRC/AndroidManifest.xml" --version-code 1 --version-name 0.1.0
-find "$SRC/java" -name '*.java' > "$BUILD/sources.txt"
+aapt2 compile --dir "$SRC/res" -o "$BUILD/res.zip"
+aapt2 link -o "$BUILD/base.apk" -I "$ANDROID_JAR" --manifest "$SRC/AndroidManifest.xml" --version-code 2 --version-name 0.2.0 "$BUILD/res.zip" --java "$BUILD/gen"
+find "$SRC/java" "$BUILD/gen" -name '*.java' > "$BUILD/sources.txt"
 javac -encoding UTF-8 -source 8 -target 8 -cp "$ANDROID_JAR" -d "$BUILD/classes" @"$BUILD/sources.txt"
 d8 --min-api 26 --lib "$ANDROID_JAR" --output "$BUILD/dex" $(find "$BUILD/classes" -name '*.class')
 cp "$BUILD/base.apk" "$BUILD/unsigned.apk"

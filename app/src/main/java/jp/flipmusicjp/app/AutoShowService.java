@@ -1,0 +1,345 @@
+package jp.flipmusicjp.app;
+
+import android.app.ActivityOptions;
+import android.app.Notification;
+import android.app.NotificationChannel;
+import android.app.NotificationManager;
+import android.app.PendingIntent;
+import android.app.Service;
+import android.content.BroadcastReceiver;
+import android.content.Context;
+import android.content.Intent;
+import android.content.IntentFilter;
+import android.content.pm.ServiceInfo;
+import android.hardware.Sensor;
+import android.hardware.SensorEvent;
+import android.hardware.SensorEventListener;
+import android.hardware.SensorManager;
+import android.hardware.display.DisplayManager;
+import android.media.session.MediaController;
+import android.media.session.MediaSessionManager;
+import android.os.Build;
+import android.os.Handler;
+import android.os.IBinder;
+import android.os.Looper;
+import android.view.Display;
+
+import java.util.List;
+
+/**
+ * 「自動表示」用フォアグラウンドサービス。
+ * 画面点灯を検知し、閉じた状態（カバー画面）と推定できたら
+ * MainActivityを前面に出す。Samsung側にブロックされる可能性があり
+ * あくまでベストエフォート。
+ */
+public class AutoShowService extends Service implements SensorEventListener {
+    static final String ACTION_STOP = "jp.flipmusicjp.app.AUTO_SHOW_STOP";
+    private static final String CHANNEL_ID = "auto_show";
+    private static final int NOTIF_ID = 1001;
+    private static final long COOLDOWN_MS = 30_000L;
+    private static final long LAUNCH_DEBOUNCE_MS = 5_000L;
+    private static final float FOLDED_MAX_ANGLE = 45f;
+
+    private final Handler handler = new Handler(Looper.getMainLooper());
+    private SensorManager sensorManager;
+    private Sensor hingeSensor;
+    /** ヒンジ角度。未取得ならNaN。 */
+    private volatile float hingeAngle = Float.NaN;
+    private long lastLaunchAt = 0L;
+    private boolean receiverRegistered = false;
+    private boolean foregroundFailed = false;
+    private MediaController watchedController;
+
+    private final MediaController.Callback mediaCb = new MediaController.Callback() {
+        @Override public void onMetadataChanged(android.media.MediaMetadata m) {
+            MusicWidgetProvider.updateAll(AutoShowService.this);
+        }
+        @Override public void onPlaybackStateChanged(
+                android.media.session.PlaybackState s) {
+            MusicWidgetProvider.updateAll(AutoShowService.this);
+        }
+        @Override public void onSessionDestroyed() { watchController(); }
+    };
+
+    private final MediaSessionManager.OnActiveSessionsChangedListener sessionsListener =
+            new MediaSessionManager.OnActiveSessionsChangedListener() {
+                @Override public void onActiveSessionsChanged(List<MediaController> list) {
+                    watchController();
+                    MusicWidgetProvider.updateAll(AutoShowService.this);
+                }
+            };
+
+    private final Runnable autoShowCheck = new Runnable() {
+        @Override public void run() { maybeAutoShow(); }
+    };
+
+    private final BroadcastReceiver screenReceiver = new BroadcastReceiver() {
+        @Override public void onReceive(Context context, Intent intent) {
+            if (intent == null) return;
+            String action = intent.getAction();
+            if (Intent.ACTION_SCREEN_ON.equals(action)
+                    || Intent.ACTION_USER_PRESENT.equals(action)) {
+                // 点灯直後はヒンジ角度・セッション状態が安定しないので少し待つ。
+                // SCREEN_ONとUSER_PRESENTが連続しても判定は1回だけ。
+                handler.removeCallbacks(autoShowCheck);
+                handler.postDelayed(autoShowCheck, 600L);
+            }
+        }
+    };
+
+    static void start(Context c) {
+        Intent i = new Intent(c, AutoShowService.class);
+        try {
+            if (Build.VERSION.SDK_INT >= 26) c.startForegroundService(i);
+            else c.startService(i);
+        } catch (Exception ignored) {}
+    }
+
+    static void stop(Context c) {
+        try { c.stopService(new Intent(c, AutoShowService.class)); }
+        catch (Exception ignored) {}
+    }
+
+    @Override public void onCreate() {
+        super.onCreate();
+        createChannel();
+        Notification notif = buildNotification();
+        try {
+            if (Build.VERSION.SDK_INT >= 34) {
+                startForeground(NOTIF_ID, notif,
+                        ServiceInfo.FOREGROUND_SERVICE_TYPE_SPECIAL_USE);
+            } else {
+                startForeground(NOTIF_ID, notif);
+            }
+        } catch (Exception e) {
+            foregroundFailed = true;
+            stopSelf();
+            return;
+        }
+
+        IntentFilter filter = new IntentFilter();
+        filter.addAction(Intent.ACTION_SCREEN_ON);
+        filter.addAction(Intent.ACTION_USER_PRESENT);
+        try {
+            registerReceiver(screenReceiver, filter);
+            receiverRegistered = true;
+        } catch (Exception ignored) {}
+
+        // ヒンジ角度センサー（API 30+、折りたたみ機のみ）
+        try {
+            sensorManager = (SensorManager) getSystemService(Context.SENSOR_SERVICE);
+            if (sensorManager != null && Build.VERSION.SDK_INT >= 30) {
+                hingeSensor = sensorManager.getDefaultSensor(Sensor.TYPE_HINGE_ANGLE);
+                if (hingeSensor != null) {
+                    sensorManager.registerListener(this, hingeSensor,
+                            SensorManager.SENSOR_DELAY_UI);
+                }
+            }
+        } catch (Exception ignored) {}
+
+        // ウィジェット更新のためセッション変化を監視
+        try {
+            MediaSessionManager msm = (MediaSessionManager)
+                    getSystemService(Context.MEDIA_SESSION_SERVICE);
+            if (msm != null) {
+                msm.addOnActiveSessionsChangedListener(sessionsListener,
+                        MediaSessions.listenerComponent(this), handler);
+            }
+        } catch (Exception ignored) {}
+        watchController();
+    }
+
+    @Override public int onStartCommand(Intent intent, int flags, int startId) {
+        if (foregroundFailed) {
+            stopSelf();
+            return START_NOT_STICKY;
+        }
+        if (intent != null && ACTION_STOP.equals(intent.getAction())) {
+            Prefs.setAutoShow(this, false);
+            stopSelf();
+            return START_NOT_STICKY;
+        }
+        if (!Prefs.autoShow(this)) {
+            stopSelf();
+            return START_NOT_STICKY;
+        }
+        return START_STICKY;
+    }
+
+    @Override public void onDestroy() {
+        handler.removeCallbacksAndMessages(null);
+        if (receiverRegistered) {
+            try { unregisterReceiver(screenReceiver); } catch (Exception ignored) {}
+            receiverRegistered = false;
+        }
+        if (sensorManager != null) {
+            try { sensorManager.unregisterListener(this); } catch (Exception ignored) {}
+        }
+        try {
+            MediaSessionManager msm = (MediaSessionManager)
+                    getSystemService(Context.MEDIA_SESSION_SERVICE);
+            if (msm != null) msm.removeOnActiveSessionsChangedListener(sessionsListener);
+        } catch (Exception ignored) {}
+        if (watchedController != null) {
+            try { watchedController.unregisterCallback(mediaCb); }
+            catch (Exception ignored) {}
+            watchedController = null;
+        }
+        super.onDestroy();
+    }
+
+    @Override public IBinder onBind(Intent intent) { return null; }
+
+    // ---------- ヒンジ角度 ----------
+    @Override public void onSensorChanged(SensorEvent event) {
+        if (event.values != null && event.values.length > 0) {
+            hingeAngle = event.values[0];
+        }
+    }
+
+    @Override public void onAccuracyChanged(Sensor sensor, int accuracy) {}
+
+    // ---------- 自動表示判定 ----------
+    private void maybeAutoShow() {
+        if (!Prefs.autoShow(this)) return;
+        try {
+            android.os.PowerManager pm = (android.os.PowerManager)
+                    getSystemService(Context.POWER_SERVICE);
+            if (pm != null && !pm.isInteractive()) return;
+        } catch (Exception ignored) {}
+        if (MainActivity.isForeground()) return;
+        long now = System.currentTimeMillis();
+        if (now - lastLaunchAt < LAUNCH_DEBOUNCE_MS) return;
+        // ユーザーが自分で離れた直後は邪魔しない
+        if (now - Prefs.lastManualExit(this) < COOLDOWN_MS) return;
+
+        boolean playing = MediaSessions.isAnythingPlaying(this);
+        float angle = hingeAngle;
+        if (!Float.isNaN(angle)) {
+            // 開いている（メイン画面）なら出さない
+            if (angle > FOLDED_MAX_ANGLE) return;
+            // 閉じている＝カバー画面。「再生中のみ」設定を尊重
+            if (Prefs.onlyPlaying(this) && !playing) return;
+        } else {
+            // 折りたたみ状態不明: 誤爆を避け、再生中のときだけ出す
+            if (!playing) return;
+        }
+        launchMain();
+    }
+
+    private void launchMain() {
+        Intent i = new Intent(this, MainActivity.class);
+        i.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK
+                | Intent.FLAG_ACTIVITY_CLEAR_TOP
+                | Intent.FLAG_ACTIVITY_SINGLE_TOP);
+        i.putExtra(MainActivity.EXTRA_AUTO_SHOW, true);
+        lastLaunchAt = System.currentTimeMillis();
+
+        // 閉じているときはカバー側ディスプレイへの起動を試みる
+        Integer coverDisplayId = findCoverDisplayId();
+        if (coverDisplayId != null) {
+            try {
+                ActivityOptions opts = ActivityOptions.makeBasic();
+                opts.setLaunchDisplayId(coverDisplayId);
+                startActivity(i, opts.toBundle());
+                return;
+            } catch (Exception ignored) {
+                // フォールバックして通常起動
+            }
+        }
+        try { startActivity(i); } catch (Exception ignored) {}
+    }
+
+    private Integer findCoverDisplayId() {
+        float angle = hingeAngle;
+        if (Float.isNaN(angle) || angle > FOLDED_MAX_ANGLE) return null;
+        try {
+            DisplayManager dm = (DisplayManager)
+                    getSystemService(Context.DISPLAY_SERVICE);
+            if (dm == null) return null;
+            Display[] displays = dm.getDisplays();
+            if (displays == null || displays.length < 2) return null;
+            // 点灯中かつデフォルト以外で最も小さい画面＝カバー画面と推定
+            Integer best = null;
+            long bestArea = Long.MAX_VALUE;
+            android.graphics.Point size = new android.graphics.Point();
+            for (Display d : displays) {
+                if (d.getDisplayId() == Display.DEFAULT_DISPLAY) continue;
+                if (d.getState() != Display.STATE_ON) continue;
+                d.getRealSize(size);
+                long area = (long) size.x * size.y;
+                if (area > 0 && area < bestArea) {
+                    bestArea = area;
+                    best = d.getDisplayId();
+                }
+            }
+            return best;
+        } catch (Exception ignored) {}
+        return null;
+    }
+
+    // ---------- ウィジェット用セッション監視 ----------
+    private void watchController() {
+        MediaController pick = MediaSessions.pick(this);
+        if (pick != null && watchedController != null) {
+            try {
+                if (pick.getSessionToken().equals(watchedController.getSessionToken())) {
+                    return;
+                }
+            } catch (Exception ignored) {}
+        } else if (pick == watchedController) {
+            return;
+        }
+        if (watchedController != null) {
+            try { watchedController.unregisterCallback(mediaCb); }
+            catch (Exception ignored) {}
+        }
+        watchedController = pick;
+        if (watchedController != null) {
+            try { watchedController.registerCallback(mediaCb, handler); }
+            catch (Exception e) { watchedController = null; }
+        }
+    }
+
+    // ---------- 通知 ----------
+    private void createChannel() {
+        if (Build.VERSION.SDK_INT < 26) return;
+        try {
+            NotificationManager nm = (NotificationManager)
+                    getSystemService(Context.NOTIFICATION_SERVICE);
+            if (nm == null) return;
+            NotificationChannel ch = new NotificationChannel(CHANNEL_ID,
+                    "自動表示", NotificationManager.IMPORTANCE_LOW);
+            ch.setDescription("カバー画面を点けたときに自動表示するための待機通知");
+            ch.setShowBadge(false);
+            nm.createNotificationChannel(ch);
+        } catch (Exception ignored) {}
+    }
+
+    private Notification buildNotification() {
+        Intent open = new Intent(this, MainActivity.class);
+        open.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK
+                | Intent.FLAG_ACTIVITY_CLEAR_TOP
+                | Intent.FLAG_ACTIVITY_SINGLE_TOP);
+        PendingIntent openPi = PendingIntent.getActivity(this, 0, open,
+                PendingIntent.FLAG_UPDATE_CURRENT | PendingIntent.FLAG_IMMUTABLE);
+
+        Intent stop = new Intent(this, AutoShowService.class);
+        stop.setAction(ACTION_STOP);
+        PendingIntent stopPi = PendingIntent.getService(this, 1, stop,
+                PendingIntent.FLAG_UPDATE_CURRENT | PendingIntent.FLAG_IMMUTABLE);
+
+        Notification.Builder b;
+        if (Build.VERSION.SDK_INT >= 26) b = new Notification.Builder(this, CHANNEL_ID);
+        else b = new Notification.Builder(this);
+        return b.setSmallIcon(android.R.drawable.ic_media_play)
+                .setContentTitle("FlipMusic JP 自動表示")
+                .setContentText("カバー画面を点けたら自動で表示します（タップで開く）")
+                .setOngoing(true)
+                .setContentIntent(openPi)
+                .addAction(new Notification.Action.Builder(
+                        android.R.drawable.ic_menu_close_clear_cancel,
+                        "自動表示を止める", stopPi).build())
+                .build();
+    }
+}
