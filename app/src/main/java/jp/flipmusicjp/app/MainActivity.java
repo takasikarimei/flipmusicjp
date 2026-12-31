@@ -4,8 +4,10 @@ import android.app.Activity;
 import android.content.ComponentName;
 import android.content.Context;
 import android.content.Intent;
+import android.content.res.ColorStateList;
 import android.graphics.Bitmap;
 import android.graphics.Color;
+import android.graphics.Outline;
 import android.media.AudioManager;
 import android.media.MediaMetadata;
 import android.media.session.MediaController;
@@ -22,23 +24,30 @@ import android.provider.Settings;
 import android.text.TextUtils;
 import android.view.Gravity;
 import android.view.View;
+import android.view.ViewOutlineProvider;
+import android.view.WindowInsets;
 import android.view.WindowManager;
 import android.widget.Button;
 import android.widget.CheckBox;
 import android.widget.FrameLayout;
 import android.widget.ImageView;
 import android.widget.LinearLayout;
+import android.widget.ScrollView;
 import android.widget.SeekBar;
+import android.widget.Switch;
 import android.widget.TextView;
 import android.widget.Toast;
 
+import java.text.SimpleDateFormat;
+import java.util.Date;
 import java.util.List;
 import java.util.Locale;
 
 /**
- * FlipMusic JP - Galaxy Z Flip6 カバー画面（ほぼ正方形の小画面）向け
- * 音楽コントローラー。再生中のメディアセッション（Spotify等）を
- * 大きなボタンで操作する。ファイル再生はしない。
+ * FlipMusic JP - Galaxy Z Flip6 カバー画面（720x748のほぼ正方形）向け
+ * 音楽コントローラー。再生中のメディアセッション（Spotify等）を操作する。
+ * v0.3.0: テーマ／アクセント／背景などのカスタマイズと、
+ * カバー画面（カメラ部を避ける非対称レイアウト）への最適化。
  */
 public class MainActivity extends Activity {
     static final String EXTRA_AUTO_SHOW = "auto_show";
@@ -46,12 +55,31 @@ public class MainActivity extends Activity {
 
     static boolean isForeground() { return foreground; }
 
+    private interface IntCallback { void run(int i); }
+    private interface BoolCallback { void run(boolean b); }
+
+    // メインUI
+    private FrameLayout root;
+    private ImageView bgView;
+    private View dimView;
+    private LinearLayout content;
+    private LinearLayout transportRow, volumeRow, seekBox, topRow;
+    private FrameLayout artBox;
     private ImageView art;
-    private TextView title, artist, elapsed, total, volLabel, status;
+    private TextView noteMark, title, artist, elapsed, total, volLabel, status, clock;
     private SeekBar seek;
-    private Button playBtn, actionBtn;
-    private LinearLayout controls;
-    private LinearLayout settingsPanel;
+    private TransportButton prevBtn, playBtn, nextBtn;
+    private Button volDownBtn, volUpBtn, actionBtn, gearBtn;
+    private LinearLayout statusBox;
+    private boolean coverMode = false;
+    private int insetL = 0, insetT = 0, insetR = 0, insetB = 0;
+    private int lastW = 0, lastH = 0;
+    private Bitmap currentArt = null;
+
+    // 設定シート
+    private FrameLayout sheet;
+    private ScrollView sheetScroll;
+    private LinearLayout sheetContent;
     private CheckBox autoShowCheck, onlyPlayingCheck;
     private Button overlayBtn;
     private TextView settingsNote;
@@ -68,11 +96,11 @@ public class MainActivity extends Activity {
     private final Runnable tick = new Runnable() {
         @Override public void run() {
             if (!resumed) return;
-            // 許可直後でリスナー未接続／セッション出現／別アプリ再生開始に追従
             if (controller == null) refreshController();
             else maybeSwitchToPlaying();
             updateProgress();
             updateVolLabel();
+            updateClock();
             handler.postDelayed(this, 1000);
         }
     };
@@ -94,16 +122,18 @@ public class MainActivity extends Activity {
         super.onCreate(b);
         getWindow().addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON);
         if (Build.VERSION.SDK_INT >= 27) {
-            // ロック画面（カバー画面）の上に出せるようにする
             setShowWhenLocked(true);
             setTurnScreenOn(true);
         }
         msm = (MediaSessionManager) getSystemService(Context.MEDIA_SESSION_SERVICE);
         audio = (AudioManager) getSystemService(Context.AUDIO_SERVICE);
         buildUi();
+        applyAppearance();
     }
 
-    // ---------- UI ----------
+    private int dp(float v) { return Appearance.dp(this, v); }
+
+    // ---------- UI構築 ----------
     private TextView tv(String s, float sp, int color, boolean bold) {
         TextView t = new TextView(this);
         t.setText(s); t.setTextSize(sp); t.setTextColor(color);
@@ -112,60 +142,85 @@ public class MainActivity extends Activity {
         return t;
     }
 
-    private Button bigBtn(String label, float weight, View.OnClickListener l) {
-        Button btn = new Button(this);
-        btn.setText(label); btn.setTextSize(30);
-        btn.setAllCaps(false);
-        btn.setMinHeight(0); btn.setMinimumHeight(0);
-        btn.setPadding(2, 2, 2, 2);
-        btn.setTextColor(Color.WHITE);
-        btn.setBackgroundColor(Color.rgb(38, 38, 38));
-        btn.setOnClickListener(l);
-        LinearLayout.LayoutParams p = new LinearLayout.LayoutParams(
-                0, LinearLayout.LayoutParams.MATCH_PARENT, weight);
-        p.setMargins(4, 4, 4, 4);
-        btn.setLayoutParams(p);
-        return btn;
-    }
-
     private void buildUi() {
-        LinearLayout root = new LinearLayout(this);
-        root.setOrientation(LinearLayout.VERTICAL);
+        root = new FrameLayout(this);
         root.setBackgroundColor(Color.BLACK);
-        root.setPadding(10, 8, 10, 8);
 
-        // アルバムアート（残りスペースを全部使う）
-        FrameLayout artBox = new FrameLayout(this);
-        artBox.setBackgroundColor(Color.rgb(24, 24, 24));
-        TextView note = tv("♪", 72, Color.rgb(90, 90, 90), false);
-        artBox.addView(note, new FrameLayout.LayoutParams(
+        bgView = new ImageView(this);
+        bgView.setScaleType(ImageView.ScaleType.CENTER_CROP);
+        root.addView(bgView, new FrameLayout.LayoutParams(
+                FrameLayout.LayoutParams.MATCH_PARENT, FrameLayout.LayoutParams.MATCH_PARENT));
+        dimView = new View(this);
+        root.addView(dimView, new FrameLayout.LayoutParams(
+                FrameLayout.LayoutParams.MATCH_PARENT, FrameLayout.LayoutParams.MATCH_PARENT));
+
+        content = new LinearLayout(this);
+        content.setOrientation(LinearLayout.VERTICAL);
+        root.addView(content, new FrameLayout.LayoutParams(
+                FrameLayout.LayoutParams.MATCH_PARENT, FrameLayout.LayoutParams.MATCH_PARENT));
+
+        // 上段: 時計＋歯車
+        topRow = new LinearLayout(this);
+        topRow.setOrientation(LinearLayout.HORIZONTAL);
+        topRow.setGravity(Gravity.CENTER_VERTICAL);
+        clock = tv("", 17, Color.WHITE, true);
+        clock.setGravity(Gravity.LEFT | Gravity.CENTER_VERTICAL);
+        topRow.addView(clock, new LinearLayout.LayoutParams(0,
+                LinearLayout.LayoutParams.WRAP_CONTENT, 1f));
+        gearBtn = new Button(this);
+        gearBtn.setText("設定");
+        gearBtn.setTextSize(13);
+        gearBtn.setAllCaps(false);
+        gearBtn.setMinWidth(0); gearBtn.setMinimumWidth(0);
+        gearBtn.setMinHeight(0); gearBtn.setMinimumHeight(0);
+        gearBtn.setPadding(0, 0, 0, 0);
+        gearBtn.setContentDescription("設定");
+        gearBtn.setOnClickListener(v -> toggleSheet());
+        topRow.addView(gearBtn, new LinearLayout.LayoutParams(dp(58), dp(34)));
+        content.addView(topRow);
+
+        // アルバムアート（角丸クリップ、残りスペースを使う）
+        artBox = new FrameLayout(this);
+        artBox.setClipToOutline(true);
+        artBox.setOutlineProvider(new ViewOutlineProvider() {
+            @Override public void getOutline(View view, Outline outline) {
+                outline.setRoundRect(0, 0, view.getWidth(), view.getHeight(), dp(22));
+            }
+        });
+        artBox.setElevation(dp(6));
+        noteMark = tv("♪", 64, 0x66FFFFFF, false);
+        artBox.addView(noteMark, new FrameLayout.LayoutParams(
                 FrameLayout.LayoutParams.MATCH_PARENT, FrameLayout.LayoutParams.MATCH_PARENT));
         art = new ImageView(this);
         art.setScaleType(ImageView.ScaleType.CENTER_CROP);
         artBox.addView(art, new FrameLayout.LayoutParams(
                 FrameLayout.LayoutParams.MATCH_PARENT, FrameLayout.LayoutParams.MATCH_PARENT));
-        root.addView(artBox, new LinearLayout.LayoutParams(
-                LinearLayout.LayoutParams.MATCH_PARENT, 0, 1f));
+        LinearLayout.LayoutParams artLp = new LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.MATCH_PARENT, 0, 1f);
+        artLp.setMargins(0, dp(4), 0, dp(8));
+        content.addView(artBox, artLp);
 
-        title = tv("再生中の曲なし", 21, Color.WHITE, true);
+        title = tv("再生中の曲なし", 22, Color.WHITE, true);
         title.setSingleLine(true);
         title.setEllipsize(TextUtils.TruncateAt.MARQUEE);
         title.setMarqueeRepeatLimit(-1);
         title.setSelected(true);
-        title.setPadding(0, 6, 0, 0);
-        root.addView(title);
+        content.addView(title);
 
-        artist = tv("", 15, Color.rgb(170, 170, 170), false);
+        artist = tv("", 14, 0xB3FFFFFF, false);
         artist.setSingleLine(true);
         artist.setEllipsize(TextUtils.TruncateAt.MARQUEE);
         artist.setMarqueeRepeatLimit(-1);
         artist.setSelected(true);
-        root.addView(artist);
+        artist.setLetterSpacing(0.04f);
+        content.addView(artist);
 
         // 進捗バー＋時間
+        seekBox = new LinearLayout(this);
+        seekBox.setOrientation(LinearLayout.VERTICAL);
         seek = new SeekBar(this);
         seek.setMax(1000);
-        seek.setPadding(16, 10, 16, 2);
+        seek.setPadding(dp(14), dp(8), dp(14), 0);
         seek.setOnSeekBarChangeListener(new SeekBar.OnSeekBarChangeListener() {
             @Override public void onProgressChanged(SeekBar sb, int p, boolean fromUser) {
                 if (fromUser && durationMs > 0) {
@@ -184,118 +239,539 @@ public class MainActivity extends Activity {
                 }
             }
         });
-        root.addView(seek);
-
+        seekBox.addView(seek);
         LinearLayout timeRow = new LinearLayout(this);
         timeRow.setOrientation(LinearLayout.HORIZONTAL);
-        elapsed = tv("0:00", 13, Color.rgb(170, 170, 170), false);
-        total = tv("0:00", 13, Color.rgb(170, 170, 170), false);
+        elapsed = tv("0:00", 12, 0x99FFFFFF, false);
+        elapsed.setGravity(Gravity.LEFT);
+        total = tv("0:00", 12, 0x99FFFFFF, false);
+        total.setGravity(Gravity.RIGHT);
         timeRow.addView(elapsed, new LinearLayout.LayoutParams(0,
                 LinearLayout.LayoutParams.WRAP_CONTENT, 1f));
         timeRow.addView(total, new LinearLayout.LayoutParams(0,
                 LinearLayout.LayoutParams.WRAP_CONTENT, 1f));
-        root.addView(timeRow);
+        timeRow.setPadding(dp(4), 0, dp(4), 0);
+        seekBox.addView(timeRow);
+        content.addView(seekBox);
 
-        // 状態メッセージ＋アクションボタン（権限なし／セッションなし時）
-        status = tv("", 15, Color.rgb(255, 200, 90), false);
-        status.setPadding(4, 4, 4, 4);
-        status.setVisibility(View.GONE);
-        root.addView(status);
+        // 状態メッセージ＋アクションボタン（アート上のオーバーレイ。
+        // カバー画面で下段コントロールを押し下げて見切れさせないため）
+        LinearLayout statusBox = new LinearLayout(this);
+        statusBox.setOrientation(LinearLayout.VERTICAL);
+        statusBox.setPadding(dp(12), dp(8), dp(12), dp(10));
+        statusBox.setBackground(Appearance.rounded(0xD914141C, dp(18)));
+        status = tv("", 14, 0xFFFFC85A, false);
+        status.setMaxLines(3);
+        status.setEllipsize(TextUtils.TruncateAt.END);
+        statusBox.addView(status);
         actionBtn = new Button(this);
-        actionBtn.setTextSize(17);
+        actionBtn.setTextSize(16);
         actionBtn.setAllCaps(false);
-        actionBtn.setVisibility(View.GONE);
-        root.addView(actionBtn, new LinearLayout.LayoutParams(
-                LinearLayout.LayoutParams.MATCH_PARENT,
-                LinearLayout.LayoutParams.WRAP_CONTENT));
+        LinearLayout.LayoutParams actLp = new LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.MATCH_PARENT, dp(44));
+        actLp.setMargins(0, dp(6), 0, 0);
+        statusBox.addView(actionBtn, actLp);
+        statusBox.setVisibility(View.GONE);
+        FrameLayout.LayoutParams sbLp = new FrameLayout.LayoutParams(
+                FrameLayout.LayoutParams.MATCH_PARENT,
+                FrameLayout.LayoutParams.WRAP_CONTENT, Gravity.BOTTOM);
+        sbLp.setMargins(dp(10), 0, dp(10), dp(10));
+        artBox.addView(statusBox, sbLp);
+        this.statusBox = statusBox;
 
-        // 設定（自動表示）ボタン＋パネル
-        Button settingsBtn = new Button(this);
-        settingsBtn.setText("⚙ 自動表示の設定");
-        settingsBtn.setTextSize(14);
-        settingsBtn.setAllCaps(false);
-        settingsBtn.setMinHeight(0); settingsBtn.setMinimumHeight(0);
-        settingsBtn.setTextColor(Color.rgb(200, 200, 200));
-        settingsBtn.setBackgroundColor(Color.rgb(24, 24, 24));
-        settingsBtn.setOnClickListener(v -> {
-            boolean show = settingsPanel.getVisibility() != View.VISIBLE;
-            settingsPanel.setVisibility(show ? View.VISIBLE : View.GONE);
-            if (show) refreshSettingsUi();
+        // トランスポート
+        transportRow = new LinearLayout(this);
+        transportRow.setOrientation(LinearLayout.HORIZONTAL);
+        transportRow.setGravity(Gravity.CENTER);
+        prevBtn = new TransportButton(this, 0, "前の曲");
+        prevBtn.setOnClickListener(v -> cmd(0));
+        playBtn = new TransportButton(this, 1, "再生");
+        playBtn.setOnClickListener(v -> cmd(1));
+        nextBtn = new TransportButton(this, 2, "次の曲");
+        nextBtn.setOnClickListener(v -> cmd(2));
+        transportRow.addView(prevBtn, new LinearLayout.LayoutParams(0,
+                LinearLayout.LayoutParams.MATCH_PARENT, 1f));
+        transportRow.addView(playBtn, new LinearLayout.LayoutParams(0,
+                LinearLayout.LayoutParams.MATCH_PARENT, 1.25f));
+        transportRow.addView(nextBtn, new LinearLayout.LayoutParams(0,
+                LinearLayout.LayoutParams.MATCH_PARENT, 1f));
+        content.addView(transportRow);
+
+        // 音量
+        volumeRow = new LinearLayout(this);
+        volumeRow.setOrientation(LinearLayout.HORIZONTAL);
+        volumeRow.setGravity(Gravity.CENTER_VERTICAL);
+        volDownBtn = pillButton("−", v -> volume(false));
+        volDownBtn.setContentDescription("音量を下げる");
+        volUpBtn = pillButton("＋", v -> volume(true));
+        volUpBtn.setContentDescription("音量を上げる");
+        volLabel = tv("", 13, 0xCCFFFFFF, false);
+        volumeRow.addView(volDownBtn, new LinearLayout.LayoutParams(0, dp(40), 1f));
+        volumeRow.addView(volLabel, new LinearLayout.LayoutParams(0,
+                LinearLayout.LayoutParams.WRAP_CONTENT, 1.1f));
+        volumeRow.addView(volUpBtn, new LinearLayout.LayoutParams(0, dp(40), 1f));
+        LinearLayout.LayoutParams volLp = new LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT);
+        volLp.setMargins(0, dp(6), 0, 0);
+        content.addView(volumeRow, volLp);
+
+        buildSheet();
+        setContentView(root);
+
+        // ウィンドウサイズでカバー画面判定＋余白調整
+        root.addOnLayoutChangeListener((v, l, t, r, b, ol, ot, orr, ob) -> {
+            int w = r - l, h = b - t;
+            if (w > 0 && h > 0) applyWindowShape(w, h);
         });
-        root.addView(settingsBtn, new LinearLayout.LayoutParams(
-                LinearLayout.LayoutParams.MATCH_PARENT,
-                LinearLayout.LayoutParams.WRAP_CONTENT));
+        root.setOnApplyWindowInsetsListener((v, insets) -> {
+            insetL = insets.getSystemWindowInsetLeft();
+            insetT = insets.getSystemWindowInsetTop();
+            insetR = insets.getSystemWindowInsetRight();
+            insetB = insets.getSystemWindowInsetBottom();
+            if (Build.VERSION.SDK_INT >= 28 && insets.getDisplayCutout() != null) {
+                android.view.DisplayCutout cut = insets.getDisplayCutout();
+                insetL = Math.max(insetL, cut.getSafeInsetLeft());
+                insetT = Math.max(insetT, cut.getSafeInsetTop());
+                insetR = Math.max(insetR, cut.getSafeInsetRight());
+                insetB = Math.max(insetB, cut.getSafeInsetBottom());
+            }
+            if (lastW > 0 && lastH > 0) applyWindowShape(lastW, lastH);
+            return insets;
+        });
+        updateVolLabel();
+        updateClock();
+    }
 
-        settingsPanel = new LinearLayout(this);
-        settingsPanel.setOrientation(LinearLayout.VERTICAL);
-        settingsPanel.setBackgroundColor(Color.rgb(16, 16, 16));
-        settingsPanel.setPadding(10, 6, 10, 8);
-        settingsPanel.setVisibility(View.GONE);
+    private Button pillButton(String label, View.OnClickListener l) {
+        Button btn = new Button(this);
+        btn.setText(label);
+        btn.setTextSize(20);
+        btn.setAllCaps(false);
+        btn.setMinHeight(0); btn.setMinimumHeight(0);
+        btn.setMinWidth(0); btn.setMinimumWidth(0);
+        btn.setPadding(0, 0, 0, 0);
+        btn.setTextColor(Color.WHITE);
+        btn.setOnClickListener(l);
+        return btn;
+    }
 
+    /**
+     * カバー画面（720x748・ほぼ正方形の小窓）判定と余白調整。
+     * Flip6のカバー画面は右下にカメラ部があり表示が欠けるため、
+     * 下段コントロール（トランスポート／音量）は右に余白を入れて
+     * カメラ領域に掛からないようにする。
+     */
+    private void applyWindowShape(int w, int h) {
+        lastW = w; lastH = h;
+        float ratio = (float) w / (float) h;
+        boolean cover = w <= dp(460) && ratio > 0.78f && ratio < 1.25f;
+        if (cover != coverMode) {
+            coverMode = cover;
+        }
+        int side = cover ? dp(14) : (w > dp(560) ? dp(56) : dp(20));
+        int top = (cover ? dp(6) : dp(14)) + insetT;
+        int bottom = (cover ? dp(10) : dp(18)) + insetB;
+        int left = side + insetL;
+        int right = side + insetR;
+        if (content.getPaddingLeft() != left || content.getPaddingTop() != top
+                || content.getPaddingRight() != right
+                || content.getPaddingBottom() != bottom) {
+            content.setPadding(left, top, right, bottom);
+        }
+        int camInset = cover ? dp(54) : 0;
+        if (transportRow.getPaddingRight() != camInset) {
+            transportRow.setPadding(0, 0, camInset, 0);
+            volumeRow.setPadding(0, 0, camInset, 0);
+        }
+        // 設定シートも右下カメラ部を避ける
+        if (sheetContent != null) {
+            int sheetRight = dp(18) + camInset;
+            if (sheetContent.getPaddingRight() != sheetRight) {
+                sheetContent.setPadding(dp(18), dp(4), sheetRight, dp(20));
+            }
+        }
+    }
+
+    // ---------- 見た目適用 ----------
+    private void applyAppearance() {
+        Appearance.Theme theme = Appearance.theme(this);
+        int accent = Appearance.accent(this);
+        int bgStyle = Prefs.bgStyle(this);
+
+        // 背景
+        if (bgStyle == 0) {
+            bgView.setImageDrawable(null);
+            bgView.setBackgroundColor(Color.BLACK);
+            dimView.setBackgroundColor(Color.TRANSPARENT);
+        } else if (bgStyle == 2 && currentArt != null) {
+            bgView.setBackgroundColor(Color.BLACK);
+            bgView.setImageBitmap(blurred(currentArt));
+            dimView.setBackgroundColor(0x8C000000);
+        } else {
+            bgView.setImageDrawable(null);
+            bgView.setBackground(Appearance.gradient(theme.bgTop, theme.bgBottom, 0));
+            dimView.setBackgroundColor(Color.TRANSPARENT);
+        }
+
+        // アートプレースホルダー
+        artBox.setBackground(Appearance.gradient(
+                Appearance.withAlpha(theme.secondary, 60),
+                Appearance.withAlpha(accent, 90), dp(22)));
+        noteMark.setTextColor(Appearance.withAlpha(accent, 170));
+
+        // テキスト
+        float[] titleSp = {18f, 22f, 27f};
+        title.setTextSize(titleSp[Math.max(0, Math.min(2, Prefs.titleSize(this)))]);
+        artist.setVisibility(Prefs.showArtist(this) ? View.VISIBLE : View.GONE);
+        clock.setVisibility(Prefs.showClock(this) ? View.VISIBLE : View.INVISIBLE);
+        seekBox.setVisibility(Prefs.showSeek(this) ? View.VISIBLE : View.GONE);
+        volumeRow.setVisibility(Prefs.showVolume(this) ? View.VISIBLE : View.GONE);
+
+        // シークバー
+        seek.setProgressTintList(ColorStateList.valueOf(accent));
+        seek.setThumbTintList(ColorStateList.valueOf(accent));
+        seek.setProgressBackgroundTintList(ColorStateList.valueOf(0x40FFFFFF));
+
+        // ボタン
+        int shape = Prefs.btnShape(this);
+        prevBtn.setStyle(accent, shape, false);
+        playBtn.setStyle(accent, shape, true);
+        nextBtn.setStyle(accent, shape, false);
+        float[] btnH = {62f, 78f, 94f};
+        int th = dp(btnH[Math.max(0, Math.min(2, Prefs.btnSize(this)))]);
+        LinearLayout.LayoutParams tLp = (LinearLayout.LayoutParams) transportRow.getLayoutParams();
+        if (tLp == null) tLp = new LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.MATCH_PARENT, th);
+        tLp.height = th;
+        tLp.setMargins(0, dp(4), 0, 0);
+        transportRow.setLayoutParams(tLp);
+
+        int pillRadius = shape == 0 ? dp(999) : dp(14);
+        volDownBtn.setBackground(Appearance.rounded(0x26FFFFFF, pillRadius));
+        volUpBtn.setBackground(Appearance.rounded(0x26FFFFFF, pillRadius));
+        gearBtn.setTextColor(0xE6FFFFFF);
+        gearBtn.setBackground(Appearance.rounded(0x26FFFFFF, dp(999)));
+        actionBtn.setTextColor(Appearance.onColor(accent));
+        actionBtn.setBackground(Appearance.rounded(accent, dp(999)));
+    }
+
+    /** 安価なぼかし: 極小に縮小して引き伸ばす（フィルタ補間でぼける）。 */
+    private Bitmap blurred(Bitmap src) {
+        try {
+            int w = 28;
+            int h = Math.max(1, Math.round(28f * src.getHeight() / src.getWidth()));
+            return Bitmap.createScaledBitmap(src, w, h, true);
+        } catch (Exception e) {
+            return src;
+        }
+    }
+
+    private void updateClock() {
+        if (clock == null) return;
+        clock.setText(new SimpleDateFormat("H:mm", Locale.JAPAN).format(new Date()));
+    }
+
+    // ---------- 設定シート ----------
+    private void buildSheet() {
+        sheet = new FrameLayout(this);
+        sheet.setVisibility(View.GONE);
+        View scrim = new View(this);
+        scrim.setBackgroundColor(0x66000000);
+        scrim.setOnClickListener(v -> toggleSheet());
+        sheet.addView(scrim, new FrameLayout.LayoutParams(
+                FrameLayout.LayoutParams.MATCH_PARENT, FrameLayout.LayoutParams.MATCH_PARENT));
+
+        LinearLayout panel = new LinearLayout(this);
+        panel.setOrientation(LinearLayout.VERTICAL);
+        panel.setBackground(Appearance.rounded(0xF214141C, dp(24)));
+        FrameLayout.LayoutParams pLp = new FrameLayout.LayoutParams(
+                FrameLayout.LayoutParams.MATCH_PARENT, FrameLayout.LayoutParams.WRAP_CONTENT,
+                Gravity.BOTTOM);
+        sheet.addView(panel, pLp);
+
+        // ハンドル＋タイトル
+        View handle = new View(this);
+        handle.setBackground(Appearance.rounded(0x55FFFFFF, dp(999)));
+        LinearLayout.LayoutParams hLp = new LinearLayout.LayoutParams(dp(44), dp(5));
+        hLp.gravity = Gravity.CENTER_HORIZONTAL;
+        hLp.setMargins(0, dp(10), 0, dp(4));
+        panel.addView(handle, hLp);
+
+        LinearLayout head = new LinearLayout(this);
+        head.setOrientation(LinearLayout.HORIZONTAL);
+        head.setGravity(Gravity.CENTER_VERTICAL);
+        head.setPadding(dp(18), dp(2), dp(10), dp(2));
+        TextView headTitle = tv("カスタマイズ", 18, Color.WHITE, true);
+        headTitle.setGravity(Gravity.LEFT | Gravity.CENTER_VERTICAL);
+        head.addView(headTitle, new LinearLayout.LayoutParams(0,
+                LinearLayout.LayoutParams.WRAP_CONTENT, 1f));
+        Button close = new Button(this);
+        close.setText("✕");
+        close.setTextSize(15);
+        close.setAllCaps(false);
+        close.setMinWidth(0); close.setMinimumWidth(0);
+        close.setMinHeight(0); close.setMinimumHeight(0);
+        close.setPadding(0, 0, 0, 0);
+        close.setTextColor(Color.WHITE);
+        close.setBackground(Appearance.oval(0x26FFFFFF, 0, 0));
+        close.setContentDescription("閉じる");
+        close.setOnClickListener(v -> toggleSheet());
+        head.addView(close, new LinearLayout.LayoutParams(dp(38), dp(38)));
+        panel.addView(head);
+
+        sheetScroll = new ScrollView(this);
+        sheetScroll.setFillViewport(false);
+        sheetContent = new LinearLayout(this);
+        sheetContent.setOrientation(LinearLayout.VERTICAL);
+        sheetContent.setPadding(dp(18), dp(4), dp(18), dp(20));
+        sheetScroll.addView(sheetContent);
+        panel.addView(sheetScroll, new LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.MATCH_PARENT, 0, 1f));
+
+        root.addView(sheet, new FrameLayout.LayoutParams(
+                FrameLayout.LayoutParams.MATCH_PARENT, FrameLayout.LayoutParams.MATCH_PARENT));
+    }
+
+    private void toggleSheet() {
+        boolean show = sheet.getVisibility() != View.VISIBLE;
+        if (show) {
+            buildSettingsContent();
+            // 上部にプレビューが見える高さ（画面の約68%）
+            LinearLayout panel = (LinearLayout) sheet.getChildAt(1);
+            FrameLayout.LayoutParams lp = (FrameLayout.LayoutParams) panel.getLayoutParams();
+            int rh = root.getHeight();
+            lp.height = rh > 0 ? (int) (rh * 0.68f)
+                    : FrameLayout.LayoutParams.WRAP_CONTENT;
+            panel.setLayoutParams(lp);
+            sheet.setVisibility(View.VISIBLE);
+            sheet.setAlpha(0f);
+            sheet.animate().alpha(1f).setDuration(160).start();
+        } else {
+            sheet.setVisibility(View.GONE);
+        }
+    }
+
+    private TextView sectionLabel(String s) {
+        TextView t = tv(s, 12, 0x99FFFFFF, true);
+        t.setGravity(Gravity.LEFT);
+        t.setLetterSpacing(0.12f);
+        LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT);
+        lp.setMargins(0, dp(16), 0, dp(8));
+        t.setLayoutParams(lp);
+        return t;
+    }
+
+    /** チップ（選択肢ボタン）の行を3個ずつ並べる。 */
+    private void addChips(LinearLayout parent, String[] labels, int selected,
+                          IntCallback onPick) {
+        LinearLayout row = null;
+        for (int i = 0; i < labels.length; i++) {
+            if (i % 3 == 0) {
+                row = new LinearLayout(this);
+                row.setOrientation(LinearLayout.HORIZONTAL);
+                parent.addView(row);
+            }
+            final int idx = i;
+            Button chip = new Button(this);
+            chip.setText(labels[i]);
+            chip.setTextSize(13);
+            chip.setAllCaps(false);
+            chip.setMinHeight(0); chip.setMinimumHeight(0);
+            chip.setMinWidth(0); chip.setMinimumWidth(0);
+            chip.setPadding(dp(2), dp(8), dp(2), dp(8));
+            chip.setSingleLine(true);
+            int accent = Appearance.accent(this);
+            if (i == selected) {
+                chip.setTextColor(Appearance.onColor(accent));
+                chip.setBackground(Appearance.rounded(accent, dp(999)));
+            } else {
+                chip.setTextColor(0xE6FFFFFF);
+                chip.setBackground(Appearance.rounded(0x26FFFFFF, dp(999)));
+            }
+            chip.setOnClickListener(v -> onPick.run(idx));
+            LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(0, dp(42), 1f);
+            lp.setMargins(dp(3), dp(3), dp(3), dp(3));
+            row.addView(chip, lp);
+        }
+        // 端数行の余白埋め
+        if (row != null && labels.length % 3 != 0) {
+            for (int i = labels.length % 3; i < 3; i++) {
+                View sp = new View(this);
+                row.addView(sp, new LinearLayout.LayoutParams(0, dp(42), 1f));
+            }
+        }
+    }
+
+    private void addToggle(LinearLayout parent, String label, boolean checked,
+                           BoolCallback onChange) {
+        LinearLayout row = new LinearLayout(this);
+        row.setOrientation(LinearLayout.HORIZONTAL);
+        row.setGravity(Gravity.CENTER_VERTICAL);
+        row.setPadding(dp(2), dp(6), dp(2), dp(6));
+        TextView t = tv(label, 15, Color.WHITE, false);
+        t.setGravity(Gravity.LEFT | Gravity.CENTER_VERTICAL);
+        row.addView(t, new LinearLayout.LayoutParams(0,
+                LinearLayout.LayoutParams.WRAP_CONTENT, 1f));
+        Switch sw = new Switch(this);
+        sw.setChecked(checked);
+        int accent = Appearance.accent(this);
+        sw.setThumbTintList(ColorStateList.valueOf(Color.WHITE));
+        sw.setTrackTintList(new ColorStateList(
+                new int[][]{{android.R.attr.state_checked}, {}},
+                new int[]{accent, 0x55FFFFFF}));
+        sw.setOnCheckedChangeListener((v, c) -> onChange.run(c));
+        row.addView(sw);
+        row.setOnClickListener(v -> sw.setChecked(!sw.isChecked()));
+        parent.addView(row);
+    }
+
+    private void rebuildSettingsKeepingScroll() {
+        int y = sheetScroll != null ? sheetScroll.getScrollY() : 0;
+        buildSettingsContent();
+        if (sheetScroll != null) sheetScroll.post(() -> sheetScroll.scrollTo(0, y));
+    }
+
+    private void buildSettingsContent() {
+        sheetContent.removeAllViews();
+        int accent = Appearance.accent(this);
+
+        // テーマ
+        sheetContent.addView(sectionLabel("テーマ"));
+        String[] themeNames = new String[Appearance.THEMES.length];
+        for (int i = 0; i < themeNames.length; i++) themeNames[i] = Appearance.THEMES[i].name;
+        addChips(sheetContent, themeNames, Prefs.theme(this), idx -> {
+            Prefs.setTheme(this, idx);
+            Prefs.setAccent(this, -1);
+            applyAppearance();
+            rebuildSettingsKeepingScroll();
+        });
+
+        // アクセントカラー
+        sheetContent.addView(sectionLabel("アクセントカラー"));
+        LinearLayout swRow = new LinearLayout(this);
+        swRow.setOrientation(LinearLayout.HORIZONTAL);
+        swRow.setGravity(Gravity.CENTER);
+        for (int i = 0; i < Appearance.ACCENTS.length; i++) {
+            final int idx = i;
+            FrameLayout cell = new FrameLayout(this);
+            View dot = new View(this);
+            boolean sel = Prefs.accent(this) == idx;
+            dot.setBackground(Appearance.oval(Appearance.ACCENTS[i],
+                    sel ? dp(3) : dp(1), sel ? Color.WHITE : 0x44FFFFFF));
+            FrameLayout.LayoutParams dLp = new FrameLayout.LayoutParams(dp(36), dp(36));
+            dLp.gravity = Gravity.CENTER;
+            cell.addView(dot, dLp);
+            if (sel) {
+                TextView check = tv("✓", 16, Appearance.onColor(Appearance.ACCENTS[i]), true);
+                cell.addView(check, new FrameLayout.LayoutParams(
+                        FrameLayout.LayoutParams.MATCH_PARENT,
+                        FrameLayout.LayoutParams.MATCH_PARENT));
+            }
+            cell.setContentDescription(Appearance.ACCENT_NAMES[i]);
+            cell.setOnClickListener(v -> {
+                Prefs.setAccent(this, idx);
+                applyAppearance();
+                rebuildSettingsKeepingScroll();
+            });
+            swRow.addView(cell, new LinearLayout.LayoutParams(0, dp(46), 1f));
+        }
+        sheetContent.addView(swRow);
+        TextView accentNote = tv("テーマ既定に戻すにはテーマを選び直してください",
+                11, 0x80FFFFFF, false);
+        accentNote.setGravity(Gravity.LEFT);
+        sheetContent.addView(accentNote);
+
+        // 背景
+        sheetContent.addView(sectionLabel("背景"));
+        addChips(sheetContent, new String[]{"グラデーション", "ジャケットぼかし", "純黒"},
+                bgChipIndex(), idx -> {
+                    Prefs.setBgStyle(this, idx == 0 ? 1 : (idx == 1 ? 2 : 0));
+                    applyAppearance();
+                    rebuildSettingsKeepingScroll();
+                });
+
+        // ボタン
+        sheetContent.addView(sectionLabel("ボタンの形"));
+        addChips(sheetContent, new String[]{"丸", "角丸四角"}, Prefs.btnShape(this), idx -> {
+            Prefs.setBtnShape(this, idx);
+            applyAppearance();
+            rebuildSettingsKeepingScroll();
+        });
+        sheetContent.addView(sectionLabel("ボタンサイズ"));
+        addChips(sheetContent, new String[]{"小", "中", "大"}, Prefs.btnSize(this), idx -> {
+            Prefs.setBtnSize(this, idx);
+            applyAppearance();
+            rebuildSettingsKeepingScroll();
+        });
+        sheetContent.addView(sectionLabel("曲名の大きさ"));
+        addChips(sheetContent, new String[]{"小", "中", "大"}, Prefs.titleSize(this), idx -> {
+            Prefs.setTitleSize(this, idx);
+            applyAppearance();
+            rebuildSettingsKeepingScroll();
+        });
+
+        // 表示項目
+        sheetContent.addView(sectionLabel("表示項目"));
+        addToggle(sheetContent, "時計", Prefs.showClock(this), c -> {
+            Prefs.setShowClock(this, c); applyAppearance();
+        });
+        addToggle(sheetContent, "アーティスト名", Prefs.showArtist(this), c -> {
+            Prefs.setShowArtist(this, c); applyAppearance();
+        });
+        addToggle(sheetContent, "進行バー", Prefs.showSeek(this), c -> {
+            Prefs.setShowSeek(this, c); applyAppearance();
+        });
+        addToggle(sheetContent, "音量ボタン", Prefs.showVolume(this), c -> {
+            Prefs.setShowVolume(this, c); applyAppearance();
+        });
+
+        // 自動表示
+        sheetContent.addView(sectionLabel("自動表示"));
         autoShowCheck = new CheckBox(this);
         autoShowCheck.setText("カバー画面を点けたら自動で表示");
         autoShowCheck.setTextColor(Color.WHITE);
         autoShowCheck.setTextSize(15);
+        autoShowCheck.setButtonTintList(ColorStateList.valueOf(accent));
         autoShowCheck.setChecked(Prefs.autoShow(this));
         autoShowCheck.setOnCheckedChangeListener((v, checked) -> {
             if (!suppressToggleEvents) onAutoShowToggled(checked);
         });
-        settingsPanel.addView(autoShowCheck);
+        sheetContent.addView(autoShowCheck);
 
         onlyPlayingCheck = new CheckBox(this);
         onlyPlayingCheck.setText("再生中のみ表示（おすすめ）");
         onlyPlayingCheck.setTextColor(Color.WHITE);
         onlyPlayingCheck.setTextSize(15);
+        onlyPlayingCheck.setButtonTintList(ColorStateList.valueOf(accent));
         onlyPlayingCheck.setChecked(Prefs.onlyPlaying(this));
         onlyPlayingCheck.setOnCheckedChangeListener((v, checked) -> {
             if (!suppressToggleEvents) Prefs.setOnlyPlaying(this, checked);
         });
-        settingsPanel.addView(onlyPlayingCheck);
+        sheetContent.addView(onlyPlayingCheck);
 
-        settingsNote = tv("", 13, Color.rgb(255, 200, 90), false);
+        settingsNote = tv("", 13, 0xFFFFC85A, false);
         settingsNote.setGravity(Gravity.LEFT);
-        settingsPanel.addView(settingsNote);
+        sheetContent.addView(settingsNote);
 
         overlayBtn = new Button(this);
         overlayBtn.setText("「他のアプリの上に表示」を許可する");
         overlayBtn.setTextSize(15);
         overlayBtn.setAllCaps(false);
+        overlayBtn.setTextColor(Appearance.onColor(accent));
+        overlayBtn.setBackground(Appearance.rounded(accent, dp(999)));
         overlayBtn.setOnClickListener(v -> openOverlaySettings());
-        settingsPanel.addView(overlayBtn, new LinearLayout.LayoutParams(
-                LinearLayout.LayoutParams.MATCH_PARENT,
-                LinearLayout.LayoutParams.WRAP_CONTENT));
+        LinearLayout.LayoutParams oLp = new LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.MATCH_PARENT, dp(46));
+        oLp.setMargins(0, dp(8), 0, 0);
+        sheetContent.addView(overlayBtn, oLp);
 
-        root.addView(settingsPanel);
+        refreshSettingsUi();
+    }
 
-        // 操作ボタン群
-        controls = new LinearLayout(this);
-        controls.setOrientation(LinearLayout.VERTICAL);
-
-        LinearLayout row1 = new LinearLayout(this);
-        row1.setOrientation(LinearLayout.HORIZONTAL);
-        row1.addView(bigBtn("⏮", 1f, v -> cmd(0)));
-        playBtn = bigBtn("▶", 1.5f, v -> cmd(1));
-        playBtn.setTextSize(38);
-        row1.addView(playBtn);
-        row1.addView(bigBtn("⏭", 1f, v -> cmd(2)));
-        controls.addView(row1, new LinearLayout.LayoutParams(
-                LinearLayout.LayoutParams.MATCH_PARENT, 0, 1.6f));
-
-        LinearLayout row2 = new LinearLayout(this);
-        row2.setOrientation(LinearLayout.HORIZONTAL);
-        row2.addView(bigBtn("🔉 −", 1f, v -> volume(false)));
-        volLabel = tv("", 16, Color.rgb(200, 200, 200), false);
-        row2.addView(volLabel, new LinearLayout.LayoutParams(0,
-                LinearLayout.LayoutParams.MATCH_PARENT, 0.8f));
-        row2.addView(bigBtn("🔊 ＋", 1f, v -> volume(true)));
-        controls.addView(row2, new LinearLayout.LayoutParams(
-                LinearLayout.LayoutParams.MATCH_PARENT, 0, 1f));
-
-        root.addView(controls, new LinearLayout.LayoutParams(
-                LinearLayout.LayoutParams.MATCH_PARENT, 0, 1.15f));
-
-        setContentView(root);
-        updateVolLabel();
+    private int bgChipIndex() {
+        int s = Prefs.bgStyle(this);
+        return s == 1 ? 0 : (s == 2 ? 1 : 2);
     }
 
     // ---------- セッション管理 ----------
@@ -304,9 +780,10 @@ public class MainActivity extends Activity {
             String flat = Settings.Secure.getString(getContentResolver(),
                     "enabled_notification_listeners");
             if (flat == null) return false;
-            String me = new ComponentName(this, MediaListener.class).flattenToString();
+            ComponentName me = new ComponentName(this, MediaListener.class);
             for (String part : flat.split(":")) {
-                if (part.equals(me)) return true;
+                if (part.equals(me.flattenToString())
+                        || part.equals(me.flattenToShortString())) return true;
             }
             return false;
         } catch (Exception e) { return false; }
@@ -316,10 +793,9 @@ public class MainActivity extends Activity {
         super.onResume();
         resumed = true;
         foreground = true;
-        // 待機サービスがOSに止められていたら復活させる
+        applyAppearance();
         if (Prefs.autoShow(this)) AutoShowService.start(this);
-        if (settingsPanel != null
-                && settingsPanel.getVisibility() == View.VISIBLE) {
+        if (sheet != null && sheet.getVisibility() == View.VISIBLE) {
             refreshSettingsUi();
         }
         try {
@@ -334,7 +810,6 @@ public class MainActivity extends Activity {
         super.onPause();
         resumed = false;
         foreground = false;
-        // 画面が点いたまま離れた＝ユーザーの操作。30秒間は自動表示しない。
         try {
             PowerManager pm = (PowerManager) getSystemService(Context.POWER_SERVICE);
             if (pm != null && pm.isInteractive() && !isChangingConfigurations()) {
@@ -345,6 +820,14 @@ public class MainActivity extends Activity {
         try { msm.removeOnActiveSessionsChangedListener(sessionsListener); }
         catch (Exception ignored) {}
         setController(null);
+    }
+
+    @Override public void onBackPressed() {
+        if (sheet != null && sheet.getVisibility() == View.VISIBLE) {
+            sheet.setVisibility(View.GONE);
+            return;
+        }
+        super.onBackPressed();
     }
 
     @Override protected void onDestroy() {
@@ -379,13 +862,14 @@ public class MainActivity extends Activity {
         title.setText("再生中の曲なし");
         artist.setText("");
         art.setImageBitmap(null);
+        currentArt = null;
+        if (Prefs.bgStyle(this) == 2) applyAppearance();
         durationMs = 0;
         seek.setProgress(0);
         elapsed.setText("0:00"); total.setText("0:00");
-        playBtn.setText("▶");
+        playBtn.setPlaying(false);
     }
 
-    /** 別アプリが再生を始めたらそちらへ切り替える（tickから毎秒確認）。 */
     private void maybeSwitchToPlaying() {
         try {
             PlaybackState cur = controller.getPlaybackState();
@@ -398,8 +882,7 @@ public class MainActivity extends Activity {
                     PlaybackState s = c.getPlaybackState();
                     if (s != null && s.getState() == PlaybackState.STATE_PLAYING
                             && c != controller) {
-                        status.setVisibility(View.GONE);
-                        actionBtn.setVisibility(View.GONE);
+                        statusBox.setVisibility(View.GONE);
                         setController(c);
                         return;
                     }
@@ -427,7 +910,6 @@ public class MainActivity extends Activity {
         try {
             list = msm.getActiveSessions(new ComponentName(this, MediaListener.class));
         } catch (SecurityException e) {
-            // 許可直後でリスナーがまだ接続されていない場合。tickで再試行する。
             setController(null);
             clearTrackUi();
             showStatus("許可を確認中です。少し待っても表示されない場合は設定を開いてください",
@@ -457,18 +939,16 @@ public class MainActivity extends Activity {
             showStatus("音楽アプリで再生を始めると、ここで操作できます",
                     "Spotifyを開く", v -> launchMusic());
         } else {
-            status.setVisibility(View.GONE);
-            actionBtn.setVisibility(View.GONE);
+            statusBox.setVisibility(View.GONE);
             setController(pick);
         }
     }
 
     private void showStatus(String msg, String btnLabel, View.OnClickListener l) {
         status.setText(msg);
-        status.setVisibility(View.VISIBLE);
         actionBtn.setText(btnLabel);
         actionBtn.setOnClickListener(l);
-        actionBtn.setVisibility(View.VISIBLE);
+        statusBox.setVisibility(View.VISIBLE);
     }
 
     private void launchMusic() {
@@ -500,6 +980,7 @@ public class MainActivity extends Activity {
         Bitmap bmp = m.getBitmap(MediaMetadata.METADATA_KEY_ALBUM_ART);
         if (bmp == null) bmp = m.getBitmap(MediaMetadata.METADATA_KEY_ART);
         if (bmp == null) bmp = m.getBitmap(MediaMetadata.METADATA_KEY_DISPLAY_ICON);
+        if (bmp != null && bmp.isRecycled()) bmp = null;
         if (bmp != null && Math.max(bmp.getWidth(), bmp.getHeight()) > 720) {
             float scale = 720f / Math.max(bmp.getWidth(), bmp.getHeight());
             try {
@@ -508,14 +989,16 @@ public class MainActivity extends Activity {
                         Math.max(1, Math.round(bmp.getHeight() * scale)), true);
             } catch (Exception ignored) {}
         }
+        currentArt = bmp;
         art.setImageBitmap(bmp);
+        if (Prefs.bgStyle(this) == 2) applyAppearance();
         updateProgress();
         MusicWidgetProvider.updateAll(this);
     }
 
     private void showState(PlaybackState s) {
         boolean playing = s != null && s.getState() == PlaybackState.STATE_PLAYING;
-        playBtn.setText(playing ? "⏸" : "▶");
+        playBtn.setPlaying(playing);
         updateProgress();
         MusicWidgetProvider.updateAll(this);
     }
@@ -539,7 +1022,6 @@ public class MainActivity extends Activity {
         }
         if (pos < 0) pos = 0;
         if (durationMs <= 0) {
-            // ライブ配信など長さ不明: バーは0、経過だけ表示
             seek.setProgress(0);
             elapsed.setText(fmt(pos));
             total.setText("--:--");
@@ -582,6 +1064,7 @@ public class MainActivity extends Activity {
     }
 
     private void updateVolLabel() {
+        if (volLabel == null) return;
         try {
             int cur = audio.getStreamVolume(AudioManager.STREAM_MUSIC);
             int max = audio.getStreamMaxVolume(AudioManager.STREAM_MUSIC);
@@ -596,13 +1079,13 @@ public class MainActivity extends Activity {
     }
 
     private void refreshSettingsUi() {
-        if (autoShowCheck == null) return;
+        if (autoShowCheck == null || settingsNote == null) return;
         suppressToggleEvents = true;
         autoShowCheck.setChecked(Prefs.autoShow(this));
-        onlyPlayingCheck.setChecked(Prefs.onlyPlaying(this));
+        if (onlyPlayingCheck != null) onlyPlayingCheck.setChecked(Prefs.onlyPlaying(this));
         suppressToggleEvents = false;
         boolean overlay = canDrawOverlays();
-        overlayBtn.setVisibility(overlay ? View.GONE : View.VISIBLE);
+        if (overlayBtn != null) overlayBtn.setVisibility(overlay ? View.GONE : View.VISIBLE);
         if (Prefs.autoShow(this) && !overlay) {
             settingsNote.setText("自動表示には「他のアプリの上に表示」許可が必要です。"
                     + "下のボタンから許可してください。");
