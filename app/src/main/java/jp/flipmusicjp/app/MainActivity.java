@@ -1,6 +1,8 @@
 package jp.flipmusicjp.app;
 
 import android.app.Activity;
+import android.app.AlertDialog;
+import android.content.ClipData;
 import android.content.ComponentName;
 import android.content.Context;
 import android.content.Intent;
@@ -9,9 +11,7 @@ import android.graphics.Bitmap;
 import android.graphics.Color;
 import android.graphics.Matrix;
 import android.graphics.Outline;
-import android.graphics.drawable.ClipDrawable;
 import android.graphics.drawable.GradientDrawable;
-import android.graphics.drawable.LayerDrawable;
 import android.media.AudioManager;
 import android.media.MediaMetadata;
 import android.media.session.MediaController;
@@ -26,7 +26,9 @@ import android.os.Looper;
 import android.os.SystemClock;
 import android.provider.Settings;
 import android.text.TextUtils;
+import android.view.Choreographer;
 import android.view.Gravity;
+import android.view.MotionEvent;
 import android.view.ViewGroup;
 import android.view.View;
 import android.view.ViewOutlineProvider;
@@ -37,12 +39,13 @@ import android.widget.CheckBox;
 import android.widget.FrameLayout;
 import android.widget.ImageView;
 import android.widget.LinearLayout;
+import android.widget.ProgressBar;
 import android.widget.ScrollView;
-import android.widget.SeekBar;
 import android.widget.Switch;
 import android.widget.TextView;
 import android.widget.Toast;
 
+import java.io.File;
 import java.text.SimpleDateFormat;
 import java.util.Date;
 import java.util.List;
@@ -66,12 +69,13 @@ public class MainActivity extends Activity {
     // メインUI
     private FrameLayout root;
     private ImageView bgView;
+    private View aodDim;
     private View dimView;
     private LinearLayout content;
     private LinearLayout transportRow, volumeRow, seekBox, topRow;
     private FrameLayout artWrap;
     private TextView sourceLabel, title, artist, elapsed, total, volLabel, status, clock;
-    private SeekBar seek;
+    private WaveProgressView progress;
     private TransportButton shuffleBtn, prevBtn, playBtn, nextBtn, plusBtn;
     private Button volDownBtn, volUpBtn, actionBtn, gearBtn;
     private LinearLayout statusBox;
@@ -94,7 +98,40 @@ public class MainActivity extends Activity {
     private AudioManager audio;
     private boolean seeking = false;
     private boolean resumed = false;
+    private boolean playing = false;
     private long durationMs = 0;
+    private long lastElapsedSec = -1;
+
+    // 常時オン風モード
+    private boolean aodDimmed = false;
+    private int aodShiftStep = 0;
+    private final Runnable aodIdleRunnable = this::enterAodDim;
+    private final Runnable aodShiftRunnable = new Runnable() {
+        @Override public void run() {
+            if (!aodDimmed) return;
+            applyAodShift();
+            handler.postDelayed(this, 60000);
+        }
+    };
+
+    // アプリ内アップデート
+    private TextView updateStatus;
+    private Button updateBtn;
+    private Updater.Release pendingRelease;
+    private File pendingInstallFile;
+    private boolean updateChecking = false;
+    private boolean autoCheckedThisLaunch = false;
+
+    // 再生中の進行バーを滑らかに進めるフレームコールバック
+    private boolean frameLoopOn = false;
+    private final Choreographer.FrameCallback frameCb =
+            new Choreographer.FrameCallback() {
+                @Override public void doFrame(long frameTimeNanos) {
+                    if (!frameLoopOn) return;
+                    updateProgress();
+                    Choreographer.getInstance().postFrameCallback(this);
+                }
+            };
 
     private final Handler handler = new Handler(Looper.getMainLooper());
     private final Runnable tick = new Runnable() {
@@ -187,7 +224,7 @@ public class MainActivity extends Activity {
         gearBtn.setPadding(0, 0, 0, 0);
         gearBtn.setContentDescription("設定");
         gearBtn.setOnClickListener(v -> toggleSheet());
-        topRow.addView(gearBtn, new LinearLayout.LayoutParams(dp(58), dp(34)));
+        topRow.addView(gearBtn, new LinearLayout.LayoutParams(dp(72), dp(34)));
         content.addView(topRow);
 
         // ジャケットは背景に全面表示するので、ここは余白（ステータス表示場所）
@@ -215,28 +252,30 @@ public class MainActivity extends Activity {
         // 進捗バー＋時間
         seekBox = new LinearLayout(this);
         seekBox.setOrientation(LinearLayout.VERTICAL);
-        seek = new SeekBar(this);
-        seek.setMax(1000);
-        seek.setPadding(dp(14), dp(8), dp(14), 0);
-        seek.setOnSeekBarChangeListener(new SeekBar.OnSeekBarChangeListener() {
-            @Override public void onProgressChanged(SeekBar sb, int p, boolean fromUser) {
-                if (fromUser && durationMs > 0) {
-                    elapsed.setText(fmt(durationMs * p / 1000));
-                }
+        progress = new WaveProgressView(this);
+        progress.setListener(new WaveProgressView.Listener() {
+            @Override public void onScrub(float f) {
+                seeking = true;
+                if (durationMs > 0) elapsed.setText(fmt((long) (durationMs * f)));
             }
-            @Override public void onStartTrackingTouch(SeekBar sb) { seeking = true; }
-            @Override public void onStopTrackingTouch(SeekBar sb) {
+            @Override public void onSeek(float f) {
                 seeking = false;
                 if (controller == null || durationMs <= 0) return;
-                PlaybackState s = controller.getPlaybackState();
-                if (s != null && (s.getActions() & PlaybackState.ACTION_SEEK_TO) != 0) {
-                    controller.getTransportControls().seekTo(durationMs * sb.getProgress() / 1000);
+                PlaybackState st = controller.getPlaybackState();
+                if (st != null && (st.getActions() & PlaybackState.ACTION_SEEK_TO) != 0) {
+                    controller.getTransportControls().seekTo((long) (durationMs * f));
                 } else {
                     toast("このアプリはシークに対応していません");
+                    updateProgress();
                 }
             }
+            @Override public void onCancel() {
+                seeking = false;
+                updateProgress();
+            }
         });
-        seekBox.addView(seek);
+        seekBox.addView(progress, new LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.MATCH_PARENT, dp(46)));
         LinearLayout timeRow = new LinearLayout(this);
         timeRow.setOrientation(LinearLayout.HORIZONTAL);
         elapsed = tv("0:00", 12, 0x99FFFFFF, false);
@@ -319,6 +358,16 @@ public class MainActivity extends Activity {
                 LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT);
         volLp.setMargins(0, dp(4), 0, 0);
         content.addView(volumeRow, volLp);
+
+        // 常時オン風モードの減光スクリム（タッチは透過）
+        aodDim = new View(this);
+        aodDim.setBackgroundColor(0xB3000000);
+        aodDim.setVisibility(View.GONE);
+        aodDim.setClickable(false);
+        aodDim.setFocusable(false);
+        root.addView(aodDim, new FrameLayout.LayoutParams(
+                FrameLayout.LayoutParams.MATCH_PARENT,
+                FrameLayout.LayoutParams.MATCH_PARENT));
 
         buildSheet();
         setContentView(root);
@@ -434,10 +483,10 @@ public class MainActivity extends Activity {
         seekBox.setVisibility(Prefs.showSeek(this) ? View.VISIBLE : View.GONE);
         volumeRow.setVisibility(Prefs.showVolume(this) ? View.VISIBLE : View.GONE);
 
-        // シークバー（太い丸バー＋光るつまみ）
-        seek.setProgressDrawable(makeSeekDrawable(accent));
-        seek.setThumb(makeThumb(accent));
-        seek.setThumbOffset(dp(11));
+        // 進行バー（ウェーブ／シンプル＋光るつまみ）
+        progress.setAccent(accent);
+        progress.setStyle(Prefs.progressStyle(this) == 1
+                ? WaveProgressView.STYLE_SIMPLE : WaveProgressView.STYLE_WAVE);
 
         // ボタン
         int shape = Prefs.btnShape(this);
@@ -497,39 +546,6 @@ public class MainActivity extends Activity {
         m.setScale(scale, scale);
         m.postTranslate(dx, dy);
         bgView.setImageMatrix(m);
-    }
-
-    private LayerDrawable makeSeekDrawable(int accent) {
-        GradientDrawable bg = new GradientDrawable();
-        bg.setColor(0x40FFFFFF);
-        bg.setCornerRadius(dp(3));
-        bg.setSize(0, dp(6));
-        GradientDrawable fg = new GradientDrawable();
-        fg.setColor(accent);
-        fg.setCornerRadius(dp(3));
-        fg.setSize(0, dp(6));
-        ClipDrawable clip = new ClipDrawable(fg, Gravity.LEFT,
-                ClipDrawable.HORIZONTAL);
-        LayerDrawable layers = new LayerDrawable(
-                new android.graphics.drawable.Drawable[]{bg, clip});
-        layers.setId(0, android.R.id.background);
-        layers.setId(1, android.R.id.progress);
-        return layers;
-    }
-
-    private LayerDrawable makeThumb(int accent) {
-        GradientDrawable glow = new GradientDrawable();
-        glow.setShape(GradientDrawable.OVAL);
-        glow.setColor(Appearance.withAlpha(accent, 90));
-        glow.setSize(dp(22), dp(22));
-        GradientDrawable core = new GradientDrawable();
-        core.setShape(GradientDrawable.OVAL);
-        core.setColor(accent);
-        core.setSize(dp(14), dp(14));
-        LayerDrawable layers = new LayerDrawable(
-                new android.graphics.drawable.Drawable[]{glow, core});
-        layers.setLayerInset(1, dp(4), dp(4), dp(4), dp(4));
-        return layers;
     }
 
     private void updateSourceLabel() {
@@ -671,6 +687,7 @@ public class MainActivity extends Activity {
             sheet.animate().alpha(1f).setDuration(160).start();
         } else {
             sheet.setVisibility(View.GONE);
+            resetAodIdleTimer();
         }
     }
 
@@ -836,6 +853,14 @@ public class MainActivity extends Activity {
             rebuildSettingsKeepingScroll();
         });
 
+        sheetContent.addView(sectionLabel("進行バーのスタイル"));
+        addChips(sheetContent, new String[]{"ウェーブ", "シンプル"},
+                Prefs.progressStyle(this), idx -> {
+                    Prefs.setProgressStyle(this, idx);
+                    applyAppearance();
+                    rebuildSettingsKeepingScroll();
+                });
+
         // 表示項目
         sheetContent.addView(sectionLabel("表示項目"));
         addToggle(sheetContent, "時計", Prefs.showClock(this), c -> {
@@ -850,6 +875,19 @@ public class MainActivity extends Activity {
         addToggle(sheetContent, "音量ボタン", Prefs.showVolume(this), c -> {
             Prefs.setShowVolume(this, c); applyAppearance();
         });
+
+        sheetContent.addView(sectionLabel("常時オン風モード"));
+        addToggle(sheetContent, "無操作15秒で減光して常時表示", Prefs.aodMode(this), c -> {
+            Prefs.setAodMode(this, c);
+            if (c) resetAodIdleTimer();
+            else exitAodDim();
+        });
+        TextView aodNote = tv("SamsungのAODそのものではありません（他社アプリはAODに出せないため）。"
+                + "この画面を表示中、無操作で暗くなり、焼き付き対策に表示位置が少しずつずれます。"
+                + "タッチで元に戻ります。電池消費は増えます。",
+                11, 0x80FFFFFF, false);
+        aodNote.setGravity(Gravity.LEFT);
+        sheetContent.addView(aodNote);
 
         // 自動表示
         sheetContent.addView(sectionLabel("自動表示"));
@@ -891,6 +929,27 @@ public class MainActivity extends Activity {
         oLp.setMargins(0, dp(8), 0, 0);
         sheetContent.addView(overlayBtn, oLp);
 
+        // アップデート
+        sheetContent.addView(sectionLabel("アップデート"));
+        TextView verLabel = tv("現在のバージョン: v" + Updater.currentVersion(this),
+                14, 0xCCFFFFFF, false);
+        verLabel.setGravity(Gravity.LEFT);
+        sheetContent.addView(verLabel);
+        updateStatus = tv("", 13, 0x99FFFFFF, false);
+        updateStatus.setGravity(Gravity.LEFT);
+        sheetContent.addView(updateStatus);
+        updateBtn = new Button(this);
+        updateBtn.setTextSize(15);
+        updateBtn.setAllCaps(false);
+        updateBtn.setTextColor(Appearance.onColor(accent));
+        updateBtn.setBackground(Appearance.rounded(accent, dp(999)));
+        updateBtn.setOnClickListener(v -> onUpdateButton());
+        LinearLayout.LayoutParams uLp = new LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.MATCH_PARENT, dp(46));
+        uLp.setMargins(0, dp(8), 0, 0);
+        sheetContent.addView(updateBtn, uLp);
+        refreshUpdateUi();
+
         refreshSettingsUi();
     }
 
@@ -929,6 +988,16 @@ public class MainActivity extends Activity {
         } catch (Exception ignored) {}
         refreshController();
         handler.post(tick);
+        updateFrameLoop();
+        resetAodIdleTimer();
+        refreshUpdateBadge();
+        maybeAutoCheckUpdate();
+        // 「不明なアプリのインストール」許可から戻ってきたら続きを実行
+        if (pendingInstallFile != null && canInstallPackages()) {
+            File f = pendingInstallFile;
+            pendingInstallFile = null;
+            launchInstaller(f);
+        }
     }
 
     @Override protected void onPause() {
@@ -941,6 +1010,8 @@ public class MainActivity extends Activity {
                 Prefs.recordManualExit(this);
             }
         } catch (Exception ignored) {}
+        stopFrameLoop();
+        exitAodDim();
         handler.removeCallbacksAndMessages(null);
         try { msm.removeOnActiveSessionsChangedListener(sessionsListener); }
         catch (Exception ignored) {}
@@ -991,7 +1062,7 @@ public class MainActivity extends Activity {
         currentArt = null;
         if (Prefs.bgStyle(this) >= 2) applyAppearance();
         durationMs = 0;
-        seek.setProgress(0);
+        progress.setFraction(0f);
         elapsed.setText("0:00"); total.setText("0:00");
         playBtn.setPlaying(false);
     }
@@ -1100,6 +1171,7 @@ public class MainActivity extends Activity {
         if (a == null) a = m.getString(MediaMetadata.METADATA_KEY_ALBUM_ARTIST);
         title.setText(t != null ? t : "（タイトルなし）");
         artist.setText(a != null ? a : "");
+        progress.setSeed((t != null ? t : "") + "\n" + (a != null ? a : ""));
         durationMs = m.getLong(MediaMetadata.METADATA_KEY_DURATION);
         if (durationMs < 0) durationMs = 0;
         total.setText(fmt(durationMs));
@@ -1122,8 +1194,9 @@ public class MainActivity extends Activity {
     }
 
     private void showState(PlaybackState s) {
-        boolean playing = s != null && s.getState() == PlaybackState.STATE_PLAYING;
+        playing = s != null && s.getState() == PlaybackState.STATE_PLAYING;
         playBtn.setPlaying(playing);
+        updateFrameLoop();
         updateProgress();
         MusicWidgetProvider.updateAll(this);
     }
@@ -1147,14 +1220,18 @@ public class MainActivity extends Activity {
         }
         if (pos < 0) pos = 0;
         if (durationMs <= 0) {
-            seek.setProgress(0);
+            progress.setFraction(0f);
             elapsed.setText(fmt(pos));
             total.setText("--:--");
             return;
         }
         if (pos > durationMs) pos = durationMs;
-        seek.setProgress((int) (pos * 1000 / durationMs));
-        elapsed.setText(fmt(pos));
+        progress.setFraction((float) pos / (float) durationMs);
+        long sec = pos / 1000;
+        if (sec != lastElapsedSec) {
+            lastElapsedSec = sec;
+            elapsed.setText(fmt(pos));
+        }
     }
 
     private String fmt(long ms) {
@@ -1259,6 +1336,324 @@ public class MainActivity extends Activity {
                 toast("設定を開けませんでした");
             }
         }
+    }
+
+
+    // ---------- 進行バーの滑らか更新 ----------
+    private void updateFrameLoop() {
+        boolean want = resumed && playing && Prefs.showSeek(this);
+        if (want && !frameLoopOn) {
+            frameLoopOn = true;
+            Choreographer.getInstance().postFrameCallback(frameCb);
+        } else if (!want) {
+            stopFrameLoop();
+        }
+    }
+
+    private void stopFrameLoop() {
+        if (frameLoopOn) {
+            frameLoopOn = false;
+            try {
+                Choreographer.getInstance().removeFrameCallback(frameCb);
+            } catch (Exception ignored) {}
+        }
+    }
+
+    // ---------- アプリ内アップデート ----------
+    private boolean canInstallPackages() {
+        try {
+            return getPackageManager().canRequestPackageInstalls();
+        } catch (Exception e) {
+            return false;
+        }
+    }
+
+    /** 設定ボタンのバッジ（新しいバージョンがあるときだけ ●）。 */
+    private void refreshUpdateBadge() {
+        if (gearBtn == null) return;
+        String known = Prefs.knownUpdateVersion(this);
+        boolean has = !known.isEmpty()
+                && Updater.isNewer(known, Updater.currentVersion(this));
+        if (!has && !known.isEmpty()) Prefs.clearKnownUpdate(this);
+        gearBtn.setText(has ? "設定 ●" : "設定");
+    }
+
+    private void refreshUpdateUi() {
+        if (updateBtn == null || updateStatus == null) return;
+        String known = Prefs.knownUpdateVersion(this);
+        boolean has = pendingRelease != null
+                || (!known.isEmpty()
+                    && Updater.isNewer(known, Updater.currentVersion(this)));
+        if (updateChecking) {
+            updateBtn.setText("確認中…");
+            updateBtn.setEnabled(false);
+            updateStatus.setText("");
+        } else if (has) {
+            String v = pendingRelease != null ? pendingRelease.version : known;
+            updateBtn.setText("v" + v + " に更新する");
+            updateBtn.setEnabled(true);
+            updateStatus.setText("新しいバージョン v" + v + " があります");
+        } else {
+            updateBtn.setText("更新を確認");
+            updateBtn.setEnabled(true);
+            updateStatus.setText("1日1回、起動時に自動で確認します");
+        }
+    }
+
+    private void onUpdateButton() {
+        if (pendingRelease != null) {
+            showUpdateDialog(pendingRelease);
+            return;
+        }
+        String known = Prefs.knownUpdateVersion(this);
+        if (!known.isEmpty()
+                && Updater.isNewer(known, Updater.currentVersion(this))) {
+            Updater.Release rel = new Updater.Release();
+            rel.version = known;
+            rel.apkUrl = Prefs.knownUpdateUrl(this);
+            rel.size = Prefs.knownUpdateSize(this);
+            rel.notes = "";
+            if (rel.apkUrl != null && !rel.apkUrl.isEmpty()) {
+                pendingRelease = rel;
+                showUpdateDialog(rel);
+                return;
+            }
+        }
+        checkUpdate(true);
+    }
+
+    /** 起動時の自動確認は1日1回まで。見つかってもバッジだけ出す。 */
+    private void maybeAutoCheckUpdate() {
+        if (autoCheckedThisLaunch) return;
+        autoCheckedThisLaunch = true;
+        long last = Prefs.lastUpdateCheck(this);
+        if (System.currentTimeMillis() - last < 24L * 60 * 60 * 1000) return;
+        checkUpdate(false);
+    }
+
+    private void checkUpdate(boolean manual) {
+        if (updateChecking) return;
+        updateChecking = true;
+        refreshUpdateUi();
+        Updater.check(this, (rel, error) -> {
+            updateChecking = false;
+            if (isFinishing() || isDestroyed()) return;
+            Prefs.setLastUpdateCheck(this, System.currentTimeMillis());
+            if (error != null) {
+                if (manual) toast(error);
+            } else if (rel != null) {
+                pendingRelease = rel;
+                Prefs.setKnownUpdate(this, rel.version, rel.apkUrl, rel.size);
+                if (manual) showUpdateDialog(rel);
+            } else {
+                pendingRelease = null;
+                Prefs.clearKnownUpdate(this);
+                if (manual) toast("最新バージョンです");
+            }
+            refreshUpdateBadge();
+            refreshUpdateUi();
+        });
+    }
+
+    private void showUpdateDialog(Updater.Release rel) {
+        StringBuilder msg = new StringBuilder();
+        msg.append("新しいバージョン v").append(rel.version).append(" があります。");
+        if (rel.size > 0) {
+            msg.append("\nサイズ: 約")
+               .append(String.format(Locale.JAPAN, "%.1f MB",
+                       rel.size / 1024.0 / 1024.0));
+        }
+        if (rel.notes != null && !rel.notes.trim().isEmpty()) {
+            String notes = rel.notes.trim();
+            if (notes.length() > 600) notes = notes.substring(0, 600) + "…";
+            msg.append("\n\n").append(notes);
+        }
+        new AlertDialog.Builder(this)
+                .setTitle("アップデート")
+                .setMessage(msg.toString())
+                .setPositiveButton("ダウンロードして更新",
+                        (d, w) -> downloadUpdate(rel))
+                .setNegativeButton("あとで", null)
+                .show();
+    }
+
+    private void downloadUpdate(Updater.Release rel) {
+        ProgressBar bar = new ProgressBar(this, null,
+                android.R.attr.progressBarStyleHorizontal);
+        bar.setMax(100);
+        bar.setPadding(dp(24), dp(16), dp(24), dp(8));
+        AlertDialog dlg = new AlertDialog.Builder(this)
+                .setTitle("v" + rel.version + " をダウンロード中")
+                .setView(bar)
+                .setCancelable(false)
+                .create();
+        dlg.show();
+        Updater.download(this, rel, new Updater.DownloadCallback() {
+            @Override public void onProgress(int percent) {
+                bar.setProgress(percent);
+            }
+            @Override public void onDone(File file, String error) {
+                try { dlg.dismiss(); } catch (Exception ignored) {}
+                if (isFinishing() || isDestroyed()) return;
+                if (error != null || file == null) {
+                    toast(error != null ? error : "ダウンロードに失敗しました");
+                    return;
+                }
+                if (!verifyUpdateApk(file)) {
+                    //noinspection ResultOfMethodCallIgnored
+                    file.delete();
+                    toast("更新ファイルの確認に失敗しました");
+                    return;
+                }
+                installApk(file);
+            }
+        });
+    }
+
+    /** ダウンロードしたAPKが自アプリの新しい版で署名も一致するか確認。 */
+    @SuppressWarnings("deprecation")
+    private boolean verifyUpdateApk(File file) {
+        try {
+            android.content.pm.PackageManager pm = getPackageManager();
+            int flags = Build.VERSION.SDK_INT >= 28
+                    ? android.content.pm.PackageManager.GET_SIGNING_CERTIFICATES
+                    : android.content.pm.PackageManager.GET_SIGNATURES;
+            android.content.pm.PackageInfo info =
+                    pm.getPackageArchiveInfo(file.getAbsolutePath(), flags);
+            if (info == null || !getPackageName().equals(info.packageName)) {
+                return false;
+            }
+            android.content.pm.PackageInfo cur =
+                    pm.getPackageInfo(getPackageName(), flags);
+            long newCode = Build.VERSION.SDK_INT >= 28
+                    ? info.getLongVersionCode() : info.versionCode;
+            long curCode = Build.VERSION.SDK_INT >= 28
+                    ? cur.getLongVersionCode() : cur.versionCode;
+            if (newCode <= curCode) return false;
+            android.content.pm.Signature[] a;
+            android.content.pm.Signature[] b;
+            if (Build.VERSION.SDK_INT >= 28) {
+                if (cur.signingInfo == null || info.signingInfo == null) return false;
+                a = cur.signingInfo.getApkContentsSigners();
+                b = info.signingInfo.getApkContentsSigners();
+            } else {
+                a = cur.signatures;
+                b = info.signatures;
+            }
+            if (a == null || b == null || a.length != b.length) return false;
+            java.util.Set<String> setA = new java.util.HashSet<>();
+            for (android.content.pm.Signature sig : a) setA.add(sig.toCharsString());
+            for (android.content.pm.Signature sig : b) {
+                if (!setA.contains(sig.toCharsString())) return false;
+            }
+            return true;
+        } catch (Exception e) {
+            return false;
+        }
+    }
+
+    private void installApk(File file) {
+        if (!canInstallPackages()) {
+            pendingInstallFile = file;
+            new AlertDialog.Builder(this)
+                    .setTitle("インストールの許可が必要です")
+                    .setMessage("更新をインストールするには、このアプリに"
+                            + "「不明なアプリのインストール」を許可してください。"
+                            + "設定画面を開きます。許可して戻ると続きが始まります。")
+                    .setPositiveButton("設定を開く", (d, w) -> {
+                        try {
+                            startActivity(new Intent(
+                                    Settings.ACTION_MANAGE_UNKNOWN_APP_SOURCES,
+                                    Uri.parse("package:" + getPackageName())));
+                        } catch (Exception e) {
+                            toast("設定を開けませんでした");
+                        }
+                    })
+                    .setNegativeButton("あとで", (d, w) -> pendingInstallFile = null)
+                    .show();
+            return;
+        }
+        launchInstaller(file);
+    }
+
+    private void launchInstaller(File file) {
+        try {
+            Uri uri = UpdateFileProvider.uriFor(file);
+            Intent i = new Intent(Intent.ACTION_VIEW);
+            i.setDataAndType(uri, "application/vnd.android.package-archive");
+            i.addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION
+                    | Intent.FLAG_ACTIVITY_NEW_TASK);
+            i.setClipData(ClipData.newRawUri("", uri));
+            startActivity(i);
+        } catch (Exception e) {
+            toast("インストーラーを開けませんでした");
+        }
+    }
+
+
+    // ---------- 常時オン風モード ----------
+    @Override public boolean dispatchTouchEvent(MotionEvent e) {
+        if (e.getActionMasked() == MotionEvent.ACTION_DOWN) {
+            if (aodDimmed) exitAodDim();
+            resetAodIdleTimer();
+        }
+        return super.dispatchTouchEvent(e);
+    }
+
+    private void resetAodIdleTimer() {
+        handler.removeCallbacks(aodIdleRunnable);
+        if (resumed && Prefs.aodMode(this)
+                && (sheet == null || sheet.getVisibility() != View.VISIBLE)) {
+            handler.postDelayed(aodIdleRunnable, 15000);
+        }
+    }
+
+    private void enterAodDim() {
+        if (!resumed || !Prefs.aodMode(this) || aodDimmed) return;
+        if (sheet != null && sheet.getVisibility() == View.VISIBLE) {
+            resetAodIdleTimer();
+            return;
+        }
+        aodDimmed = true;
+        try {
+            WindowManager.LayoutParams lp = getWindow().getAttributes();
+            lp.screenBrightness = 0.03f;
+            getWindow().setAttributes(lp);
+        } catch (Exception ignored) {}
+        if (aodDim != null) aodDim.setVisibility(View.VISIBLE);
+        if (content != null) content.setAlpha(0.55f);
+        aodShiftStep = 0;
+        applyAodShift();
+        handler.removeCallbacks(aodShiftRunnable);
+        handler.postDelayed(aodShiftRunnable, 60000);
+    }
+
+    private void exitAodDim() {
+        handler.removeCallbacks(aodIdleRunnable);
+        handler.removeCallbacks(aodShiftRunnable);
+        if (!aodDimmed) return;
+        aodDimmed = false;
+        try {
+            WindowManager.LayoutParams lp = getWindow().getAttributes();
+            lp.screenBrightness = WindowManager.LayoutParams.BRIGHTNESS_OVERRIDE_NONE;
+            getWindow().setAttributes(lp);
+        } catch (Exception ignored) {}
+        if (aodDim != null) aodDim.setVisibility(View.GONE);
+        if (content != null) {
+            content.setAlpha(1f);
+            content.setTranslationX(0f);
+            content.setTranslationY(0f);
+        }
+    }
+
+    /** 焼き付き対策: 表示位置を数pxずつずらす。 */
+    private void applyAodShift() {
+        if (content == null) return;
+        float[][] offsets = {{0, 0}, {2, 1}, {-2, 2}, {1, -2}, {-1, -1}};
+        float[] o = offsets[aodShiftStep % offsets.length];
+        aodShiftStep++;
+        content.setTranslationX(dp(o[0]));
+        content.setTranslationY(dp(o[1]));
     }
 
     private void toast(String s) { Toast.makeText(this, s, Toast.LENGTH_SHORT).show(); }

@@ -95,4 +95,47 @@ final class Prefs {
 
     static boolean showClock(Context c) { return getBool(c, "show_clock", true); }
     static void setShowClock(Context c, boolean v) { putBool(c, "show_clock", v); }
+
+    /** 常時オン風モード（無操作で減光＋ピクセルシフト）。 */
+    static boolean aodMode(Context c) { return getBool(c, "aod_mode", false); }
+    static void setAodMode(Context c, boolean v) { putBool(c, "aod_mode", v); }
+
+    /** 進行バーのスタイル: 0=ウェーブ 1=シンプル。 */
+    static int progressStyle(Context c) { return getInt(c, "progress_style", 0); }
+    static void setProgressStyle(Context c, int v) { putInt(c, "progress_style", v); }
+
+    // ---- アプリ内アップデート ----
+    /** 最後に自動で更新確認した時刻（ms）。 */
+    static long lastUpdateCheck(Context c) {
+        return sp(c).getLong("last_update_check_ms", 0L);
+    }
+
+    static void setLastUpdateCheck(Context c, long v) {
+        sp(c).edit().putLong("last_update_check_ms", v).apply();
+    }
+
+    /** 確認済みの新しいバージョン（バッジ表示用。無ければ空文字）。 */
+    static String knownUpdateVersion(Context c) {
+        return sp(c).getString("known_update_version", "");
+    }
+
+    static String knownUpdateUrl(Context c) {
+        return sp(c).getString("known_update_url", "");
+    }
+
+    static long knownUpdateSize(Context c) {
+        return sp(c).getLong("known_update_size", 0L);
+    }
+
+    static void setKnownUpdate(Context c, String version, String url, long size) {
+        sp(c).edit()
+                .putString("known_update_version", version != null ? version : "")
+                .putString("known_update_url", url != null ? url : "")
+                .putLong("known_update_size", size)
+                .apply();
+    }
+
+    static void clearKnownUpdate(Context c) {
+        setKnownUpdate(c, "", "", 0L);
+    }
 }

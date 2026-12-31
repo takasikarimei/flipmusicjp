@@ -2,6 +2,7 @@
 """README用プレビュー画像（イメージ）生成。実機スクリーンショットではない。"""
 from PIL import Image, ImageDraw, ImageFont
 import math
+import random
 
 FONT = "/usr/share/fonts/opentype/noto/NotoSansCJK-Regular.ttc"
 FONTB = "/usr/share/fonts/opentype/noto/NotoSerifCJK-Bold.ttc"
@@ -62,15 +63,28 @@ for fname, name, accent, top, bottom, secondary in THEMES:
            fill=(255,255,255), anchor="mm")
     d.text((W/2, 496), "サンプル・アーティスト", font=font(28),
            fill=(255,255,255,220), anchor="mm")
-    # 進行バー（太い丸バー＋光るつまみ）
-    sy = 534
-    d.rounded_rectangle([pad+8, sy, W-pad-8, sy+11], 6, fill=(255,255,255,70))
-    px = pad+8 + (W-pad*2-16)*0.42
-    d.rounded_rectangle([pad+8, sy, px, sy+11], 6, fill=accent)
-    d.ellipse([px-19, sy-14, px+19, sy+25], fill=accent+(110,))
-    d.ellipse([px-12, sy-7, px+12, sy+18], fill=accent)
-    d.text((pad+8, sy+26), "1:23", font=font(23), fill=(255,255,255,190))
-    d.text((W-pad-8, sy+26), "3:45", font=font(23), fill=(255,255,255,190), anchor="ra")
+    # 進行バー（ウェーブ: 縦棒の波形＋光るつまみ）
+    sy = 526
+    x0, x1 = pad + 8, W - pad - 8
+    px = x0 + (x1 - x0) * 0.42
+    rnd = random.Random(42)
+    bars = 56
+    raw = [rnd.random() for _ in range(bars)]
+    for _ in range(2):
+        raw = [(raw[max(0, i-1)] + raw[i]*2 + raw[min(bars-1, i+1)]) / 4
+               for i in range(bars)]
+    for i in range(bars):
+        t = i / (bars - 1)
+        env = 0.55 + 0.45 * math.sin(math.pi * t)
+        bh = max(7, (0.18 + 0.82 * raw[i]) * env * 52)
+        cx = x0 + (x1 - x0) * (i + 0.5) / bars
+        col = accent if cx <= px else (255, 255, 255, 90)
+        d.rounded_rectangle([cx-3, sy-bh/2, cx+3, sy+bh/2], 3, fill=col)
+    d.ellipse([px-20, sy-20, px+20, sy+20], fill=accent+(110,))
+    d.ellipse([px-13, sy-13, px+13, sy+13], fill=accent)
+    d.ellipse([px-5, sy-5, px+5, sy+5], fill=(255,255,255))
+    d.text((x0, sy+34), "1:23", font=font(23), fill=(255,255,255,190))
+    d.text((x1, sy+34), "3:45", font=font(23), fill=(255,255,255,190), anchor="ra")
     # コントロール5つ: シャッフル 前へ 再生 次へ ＋
     cy = 632
     usable = W - pad - cam
