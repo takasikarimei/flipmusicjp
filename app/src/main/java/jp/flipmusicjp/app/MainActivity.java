@@ -26,6 +26,7 @@ import android.os.Looper;
 import android.os.SystemClock;
 import android.provider.Settings;
 import android.text.TextUtils;
+import android.util.TypedValue;
 import android.view.Choreographer;
 import android.view.Gravity;
 import android.view.MotionEvent;
@@ -80,6 +81,9 @@ public class MainActivity extends Activity {
     private Button volDownBtn, volUpBtn, actionBtn, gearBtn;
     private LinearLayout statusBox;
     private boolean coverMode = false;
+    private boolean compactMode = false; // Flip4以前（小さいカバー画面）モード
+    private FrameLayout modeOverlay;
+    private int modeSelection = 0;
     private int insetL = 0, insetT = 0, insetR = 0, insetB = 0;
     private int lastW = 0, lastH = 0;
     private Bitmap currentArt = null;
@@ -168,8 +172,24 @@ public class MainActivity extends Activity {
         }
         msm = (MediaSessionManager) getSystemService(Context.MEDIA_SESSION_SERVICE);
         audio = (AudioManager) getSystemService(Context.AUDIO_SERVICE);
+        // 機種モード: 新規インストール時だけ初回選択を出す。
+        // 既存ユーザーのアップデートでは従来レイアウトのまま（設定で変更可）。
+        boolean firstLaunchSelection = false;
+        if (Prefs.deviceMode(this) < 0) {
+            if (!Prefs.hasAnyPrefs(this) || Prefs.modeSelectionPending(this)) {
+                Prefs.setModeSelectionPending(this);
+                firstLaunchSelection = true;
+            } else {
+                Prefs.setDeviceMode(this, Prefs.MODE_FLIP567);
+            }
+        }
+        compactMode = Prefs.deviceMode(this) == Prefs.MODE_FLIP4;
         buildUi();
         applyAppearance();
+        if (firstLaunchSelection) {
+            // レイアウト確定後に出す（画面サイズからおすすめを判定するため）
+            root.post(this::showModeSelection);
+        }
     }
 
     private int dp(float v) { return Appearance.dp(this, v); }
@@ -370,6 +390,12 @@ public class MainActivity extends Activity {
                 FrameLayout.LayoutParams.MATCH_PARENT));
 
         buildSheet();
+        // 初回機種モード選択（最前面。内容は showModeSelection で構築）
+        modeOverlay = new FrameLayout(this);
+        modeOverlay.setVisibility(View.GONE);
+        modeOverlay.setClickable(true);
+        root.addView(modeOverlay, new FrameLayout.LayoutParams(
+                FrameLayout.LayoutParams.MATCH_PARENT, FrameLayout.LayoutParams.MATCH_PARENT));
         setContentView(root);
 
         // ウィンドウサイズでカバー画面判定＋余白調整
@@ -422,9 +448,10 @@ public class MainActivity extends Activity {
         if (cover != coverMode) {
             coverMode = cover;
         }
-        int side = cover ? dp(14) : (w > dp(560) ? dp(56) : dp(20));
-        int top = (cover ? dp(6) : dp(14)) + insetT;
-        int bottom = (cover ? dp(10) : dp(18)) + insetB;
+        int side = compactMode ? dp(10)
+                : (cover ? dp(14) : (w > dp(560) ? dp(56) : dp(20)));
+        int top = (compactMode ? dp(4) : (cover ? dp(6) : dp(14))) + insetT;
+        int bottom = (compactMode ? dp(6) : (cover ? dp(10) : dp(18))) + insetB;
         int left = side + insetL;
         int right = side + insetR;
         if (content.getPaddingLeft() != left || content.getPaddingTop() != top
@@ -432,7 +459,7 @@ public class MainActivity extends Activity {
                 || content.getPaddingBottom() != bottom) {
             content.setPadding(left, top, right, bottom);
         }
-        int camInset = cover ? dp(54) : 0;
+        int camInset = (cover && !compactMode) ? dp(54) : 0;
         if (transportRow.getPaddingRight() != camInset) {
             transportRow.setPadding(0, 0, camInset, 0);
             volumeRow.setPadding(0, 0, camInset, 0);
@@ -444,6 +471,162 @@ public class MainActivity extends Activity {
                 sheetContent.setPadding(dp(18), dp(4), sheetRight, dp(20));
             }
         }
+        if (compactMode) applyCompactSizing(w, h);
+    }
+
+    /**
+     * Flip4以前モード（512x260程度の横長・低背カバー画面）向けの
+     * ウィンドウ高さ比例サイズ調整。dp固定だと収まらないためpxで決める。
+     */
+    private void applyCompactSizing(int w, int h) {
+        if (w <= 0 || h <= 0) return;
+        // トランスポートは画面高さの約40%（大きなタップ領域を確保）
+        LinearLayout.LayoutParams tLp =
+                (LinearLayout.LayoutParams) transportRow.getLayoutParams();
+        if (tLp != null) {
+            tLp.height = Math.max(dp(44), (int) (h * 0.40f));
+            tLp.setMargins(0, (int) (h * 0.015f), 0, 0);
+            transportRow.setLayoutParams(tLp);
+        }
+        title.setTextSize(TypedValue.COMPLEX_UNIT_PX,
+                Math.max(dp(13), h * 0.115f));
+        // 進行バーは細く、時間表示も小さく
+        LinearLayout.LayoutParams pLp =
+                (LinearLayout.LayoutParams) progress.getLayoutParams();
+        if (pLp != null) {
+            pLp.height = Math.max(dp(18), (int) (h * 0.13f));
+            progress.setLayoutParams(pLp);
+        }
+        elapsed.setTextSize(TypedValue.COMPLEX_UNIT_PX, Math.max(dp(9), h * 0.062f));
+        total.setTextSize(TypedValue.COMPLEX_UNIT_PX, Math.max(dp(9), h * 0.062f));
+        // 設定ボタンは小さく右上に
+        LinearLayout.LayoutParams gLp =
+                (LinearLayout.LayoutParams) gearBtn.getLayoutParams();
+        if (gLp != null) {
+            gLp.width = dp(52);
+            gLp.height = Math.max(dp(24), (int) (h * 0.13f));
+            gearBtn.setLayoutParams(gLp);
+        }
+        gearBtn.setTextSize(TypedValue.COMPLEX_UNIT_PX, Math.max(dp(10), h * 0.062f));
+        // 状態メッセージのボタンも低背に
+        LinearLayout.LayoutParams aLp =
+                (LinearLayout.LayoutParams) actionBtn.getLayoutParams();
+        if (aLp != null) {
+            aLp.height = Math.max(dp(30), (int) (h * 0.16f));
+            actionBtn.setLayoutParams(aLp);
+        }
+        status.setTextSize(TypedValue.COMPLEX_UNIT_PX, Math.max(dp(10), h * 0.065f));
+    }
+
+    // ---------- 初回機種モード選択 ----------
+    /** 型番と画面形状からおすすめモードを推定する。 */
+    private int suggestedMode() {
+        String model = Build.MODEL != null ? Build.MODEL.toUpperCase(Locale.ROOT) : "";
+        // Flip4=SM-F721 / Flip3=SM-F711 / 初代Flip=SM-F700系
+        if (model.contains("F721") || model.contains("F711") || model.contains("F700")) {
+            return Prefs.MODE_FLIP4;
+        }
+        if (model.contains("F731") || model.contains("F741") || model.contains("F761")) {
+            return Prefs.MODE_FLIP567;
+        }
+        int w = lastW > 0 ? lastW : getResources().getDisplayMetrics().widthPixels;
+        int h = lastH > 0 ? lastH : getResources().getDisplayMetrics().heightPixels;
+        // 横長で背の低い小窓（512x260程度）ならFlip4以前のカバー画面
+        if (h > 0 && (float) w / (float) h > 1.4f && h <= dp(360)) {
+            return Prefs.MODE_FLIP4;
+        }
+        return Prefs.MODE_FLIP567;
+    }
+
+    private void showModeSelection() {
+        if (Prefs.deviceMode(this) >= 0) return;
+        modeSelection = suggestedMode();
+        buildModeOverlay();
+        modeOverlay.setVisibility(View.VISIBLE);
+    }
+
+    private void buildModeOverlay() {
+        modeOverlay.removeAllViews();
+        int accent = Appearance.accent(this);
+        boolean small = lastH > 0 && lastH <= dp(360);
+        modeOverlay.setBackgroundColor(0xF2050508);
+
+        LinearLayout panel = new LinearLayout(this);
+        panel.setOrientation(LinearLayout.VERTICAL);
+        panel.setPadding(dp(18), small ? dp(8) : dp(20), dp(18), dp(14));
+        modeOverlay.addView(panel, new FrameLayout.LayoutParams(
+                FrameLayout.LayoutParams.MATCH_PARENT,
+                FrameLayout.LayoutParams.MATCH_PARENT));
+
+        TextView heading = tv("お使いの機種を選んでください", small ? 16 : 20, Color.WHITE, true);
+        heading.setGravity(Gravity.LEFT);
+        panel.addView(heading);
+        TextView sub = tv("画面サイズに合ったレイアウトで表示します。あとから設定で変更できます。",
+                small ? 11 : 13, 0xB3FFFFFF, false);
+        sub.setGravity(Gravity.LEFT);
+        LinearLayout.LayoutParams subLp = new LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.MATCH_PARENT,
+                LinearLayout.LayoutParams.WRAP_CONTENT);
+        subLp.setMargins(0, dp(4), 0, dp(10));
+        panel.addView(sub, subLp);
+
+        ScrollView scroll = new ScrollView(this);
+        LinearLayout options = new LinearLayout(this);
+        options.setOrientation(LinearLayout.VERTICAL);
+        scroll.addView(options);
+        panel.addView(scroll, new LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.MATCH_PARENT, 0, 1f));
+
+        String[][] defs = {
+                {"Galaxy Z Flip5 / 6 / 7", "カバー画面が大きい機種（通常レイアウト）"},
+                {"Galaxy Z Flip4 以前", "カバー画面が小さい機種（1.9インチ・コンパクトレイアウト）"},
+                {"その他のAndroid", "メイン画面で使う（通常レイアウト）"},
+        };
+        for (int i = 0; i < defs.length; i++) {
+            final int idx = i;
+            boolean sel = modeSelection == idx;
+            LinearLayout card = new LinearLayout(this);
+            card.setOrientation(LinearLayout.VERTICAL);
+            card.setPadding(dp(14), small ? dp(7) : dp(12), dp(14), small ? dp(7) : dp(12));
+            card.setBackground(sel
+                    ? Appearance.roundedStroke(0x33FFFFFF, dp(16), dp(2), accent)
+                    : Appearance.roundedStroke(0x1AFFFFFF, dp(16), dp(1), 0x33FFFFFF));
+            TextView t = tv((sel ? "● " : "○ ") + defs[i][0],
+                    small ? 14 : 16, Color.WHITE, true);
+            t.setGravity(Gravity.LEFT);
+            card.addView(t);
+            TextView d = tv(defs[i][1], small ? 11 : 12, 0xB3FFFFFF, false);
+            d.setGravity(Gravity.LEFT);
+            card.addView(d);
+            card.setOnClickListener(v -> {
+                modeSelection = idx;
+                buildModeOverlay();
+            });
+            LinearLayout.LayoutParams cLp = new LinearLayout.LayoutParams(
+                    LinearLayout.LayoutParams.MATCH_PARENT,
+                    LinearLayout.LayoutParams.WRAP_CONTENT);
+            cLp.setMargins(0, 0, 0, dp(8));
+            options.addView(card, cLp);
+        }
+
+        Button confirm = new Button(this);
+        confirm.setText("このモードで始める");
+        confirm.setTextSize(small ? 14 : 16);
+        confirm.setAllCaps(false);
+        confirm.setTextColor(Appearance.onColor(accent));
+        confirm.setBackground(Appearance.rounded(accent, dp(999)));
+        confirm.setOnClickListener(v -> {
+            Prefs.setDeviceMode(this, modeSelection);
+            compactMode = modeSelection == Prefs.MODE_FLIP4;
+            modeOverlay.setVisibility(View.GONE);
+            applyAppearance();
+            if (lastW > 0 && lastH > 0) applyWindowShape(lastW, lastH);
+            resetAodIdleTimer();
+        });
+        LinearLayout.LayoutParams bLp = new LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.MATCH_PARENT, small ? dp(38) : dp(50));
+        bLp.setMargins(0, dp(6), 0, 0);
+        panel.addView(confirm, bLp);
     }
 
     // ---------- 見た目適用 ----------
@@ -478,10 +661,18 @@ public class MainActivity extends Activity {
         // テキスト
         float[] titleSp = {22f, 27f, 32f};
         title.setTextSize(titleSp[Math.max(0, Math.min(2, Prefs.titleSize(this)))]);
-        artist.setVisibility(Prefs.showArtist(this) ? View.VISIBLE : View.GONE);
-        clock.setVisibility(Prefs.showClock(this) ? View.VISIBLE : View.INVISIBLE);
+        // Flip4以前モードでは小さい画面に収めるため要素を絞る
+        artist.setVisibility(!compactMode && Prefs.showArtist(this)
+                ? View.VISIBLE : View.GONE);
+        clock.setVisibility(!compactMode && Prefs.showClock(this)
+                ? View.VISIBLE : (compactMode ? View.GONE : View.INVISIBLE));
+        // INVISIBLEにして重み分の余白を保ち、設定ボタンを右上に残す
+        sourceLabel.setVisibility(compactMode ? View.INVISIBLE : View.VISIBLE);
+        shuffleBtn.setVisibility(compactMode ? View.GONE : View.VISIBLE);
+        plusBtn.setVisibility(compactMode ? View.GONE : View.VISIBLE);
         seekBox.setVisibility(Prefs.showSeek(this) ? View.VISIBLE : View.GONE);
-        volumeRow.setVisibility(Prefs.showVolume(this) ? View.VISIBLE : View.GONE);
+        volumeRow.setVisibility(!compactMode && Prefs.showVolume(this)
+                ? View.VISIBLE : View.GONE);
 
         // 進行バー（ウェーブ／シンプル＋光るつまみ）
         progress.setAccent(accent);
@@ -511,6 +702,35 @@ public class MainActivity extends Activity {
         gearBtn.setBackground(Appearance.rounded(0x26FFFFFF, dp(999)));
         actionBtn.setTextColor(Appearance.onColor(accent));
         actionBtn.setBackground(Appearance.rounded(accent, dp(999)));
+
+        if (compactMode) {
+            if (lastW > 0 && lastH > 0) applyCompactSizing(lastW, lastH);
+        } else {
+            // コンパクトモードから戻したときのサイズ復元
+            LinearLayout.LayoutParams gLp =
+                    (LinearLayout.LayoutParams) gearBtn.getLayoutParams();
+            if (gLp != null && (gLp.width != dp(72) || gLp.height != dp(34))) {
+                gLp.width = dp(72);
+                gLp.height = dp(34);
+                gearBtn.setLayoutParams(gLp);
+            }
+            gearBtn.setTextSize(13);
+            LinearLayout.LayoutParams pLp =
+                    (LinearLayout.LayoutParams) progress.getLayoutParams();
+            if (pLp != null && pLp.height != dp(46)) {
+                pLp.height = dp(46);
+                progress.setLayoutParams(pLp);
+            }
+            elapsed.setTextSize(12);
+            total.setTextSize(12);
+            status.setTextSize(14);
+            LinearLayout.LayoutParams aLp =
+                    (LinearLayout.LayoutParams) actionBtn.getLayoutParams();
+            if (aLp != null && aLp.height != dp(44)) {
+                aLp.height = dp(44);
+                actionBtn.setLayoutParams(aLp);
+            }
+        }
     }
 
     /** 安価なぼかし: 極小に縮小して引き伸ばす（フィルタ補間でぼける）。 */
@@ -776,6 +996,24 @@ public class MainActivity extends Activity {
         sheetContent.removeAllViews();
         int accent = Appearance.accent(this);
 
+        // 機種モード（初回選択はここでいつでも変更できる）
+        sheetContent.addView(sectionLabel("機種モード"));
+        int curMode = Prefs.deviceMode(this);
+        addChips(sheetContent,
+                new String[]{"Flip5/6/7", "Flip4以前", "その他"},
+                curMode < 0 ? 0 : curMode, idx -> {
+                    Prefs.setDeviceMode(this, idx);
+                    compactMode = idx == Prefs.MODE_FLIP4;
+                    applyAppearance();
+                    if (lastW > 0 && lastH > 0) applyWindowShape(lastW, lastH);
+                    rebuildSettingsKeepingScroll();
+                });
+        TextView modeNote = tv("Flip4以前は小さいカバー画面（1.9インチ）向けの"
+                + "コンパクトレイアウトになります。",
+                11, 0x80FFFFFF, false);
+        modeNote.setGravity(Gravity.LEFT);
+        sheetContent.addView(modeNote);
+
         // テーマ
         sheetContent.addView(sectionLabel("テーマ"));
         String[] themeNames = new String[Appearance.THEMES.length];
@@ -1019,6 +1257,9 @@ public class MainActivity extends Activity {
     }
 
     @Override public void onBackPressed() {
+        if (modeOverlay != null && modeOverlay.getVisibility() == View.VISIBLE) {
+            return; // 初回機種モード選択は選んでから進む
+        }
         if (sheet != null && sheet.getVisibility() == View.VISIBLE) {
             sheet.setVisibility(View.GONE);
             return;
@@ -1610,7 +1851,9 @@ public class MainActivity extends Activity {
 
     private void enterAodDim() {
         if (!resumed || !Prefs.aodMode(this) || aodDimmed) return;
-        if (sheet != null && sheet.getVisibility() == View.VISIBLE) {
+        if ((sheet != null && sheet.getVisibility() == View.VISIBLE)
+                || (modeOverlay != null
+                && modeOverlay.getVisibility() == View.VISIBLE)) {
             resetAodIdleTimer();
             return;
         }

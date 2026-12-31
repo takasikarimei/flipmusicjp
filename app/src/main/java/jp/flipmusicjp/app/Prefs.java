@@ -16,6 +16,36 @@ final class Prefs {
         return c.getSharedPreferences(NAME, Context.MODE_PRIVATE);
     }
 
+    // ---- 機種モード ----
+    /** 0=Flip5/6/7（大きいカバー画面） 1=Flip4以前（小さいカバー画面） 2=その他。 */
+    static final int MODE_FLIP567 = 0;
+    static final int MODE_FLIP4 = 1;
+    static final int MODE_OTHER = 2;
+
+    /** 保存済み設定が1つも無い＝新規インストール。 */
+    static boolean hasAnyPrefs(Context c) {
+        return !sp(c).getAll().isEmpty();
+    }
+
+    /** 機種モード。未選択なら -1。 */
+    static int deviceMode(Context c) {
+        return sp(c).getInt("device_mode", -1);
+    }
+
+    static void setDeviceMode(Context c, int v) {
+        sp(c).edit().putInt("device_mode", v)
+                .putBoolean("mode_selection_pending", false).apply();
+    }
+
+    /** 初回選択をまだ済ませていない（途中で閉じても次回また出す）。 */
+    static boolean modeSelectionPending(Context c) {
+        return sp(c).getBoolean("mode_selection_pending", false);
+    }
+
+    static void setModeSelectionPending(Context c) {
+        sp(c).edit().putBoolean("mode_selection_pending", true).apply();
+    }
+
     // ---- 自動表示 ----
     static boolean autoShow(Context c) {
         return sp(c).getBoolean(KEY_AUTO_SHOW, false);
