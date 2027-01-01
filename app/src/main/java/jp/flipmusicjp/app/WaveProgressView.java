@@ -162,7 +162,7 @@ final class WaveProgressView extends View {
     private void drawThumb(Canvas canvas, float x, float cy) {
         if (liquid) {
             // ガラス球つまみ（グローは付けない。接触影＋左上ハイライト＋リム）
-            float r = dp(dragging ? 10.5f : 8.5f);
+            float r = dp(dragging ? 12f : 8.5f);
             paint.setStyle(Paint.Style.FILL);
             paint.setColor(0x59000000);
             canvas.drawCircle(x, cy + dp(1.6f), r * 0.92f, paint);

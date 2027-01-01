@@ -211,6 +211,27 @@ final class Prefs {
         sp(c).edit().remove("play_history").apply();
     }
 
+    // ---- v5.2 追加 ----
+    /** アイランド表示: 0=オフ 1=アプリ内のみ（既定） 2=常時表示（他アプリ上表示の許可が必要）。 */
+    static int islandMode(Context c) { return getInt(c, "island_mode", 1); }
+    static void setIslandMode(Context c, int v) { putInt(c, "island_mode", v); }
+
+    /** シェイクで次の曲（既定OFF。誤爆防止のため明示ONのみ）。 */
+    static boolean shakeNext(Context c) { return getBool(c, "shake_next", false); }
+    static void setShakeNext(Context c, boolean v) { putBool(c, "shake_next", v); }
+
+    /** スリープタイマー終了前のフェードアウト（既定ON）。 */
+    static boolean sleepFade(Context c) { return getBool(c, "sleep_fade", true); }
+    static void setSleepFade(Context c, boolean v) { putBool(c, "sleep_fade", v); }
+
+    /** ビジュアライザーの形: 0=バー 1=円形。 */
+    static int vizShape(Context c) { return getInt(c, "viz_shape", 0); }
+    static void setVizShape(Context c, int v) { putInt(c, "viz_shape", v); }
+
+    /** スリープフェードで下げた元の音量（復元用、-1=なし）。 */
+    static int sleepFadeOrigVol(Context c) { return getInt(c, "sleep_fade_orig_vol", -1); }
+    static void setSleepFadeOrigVol(Context c, int v) { putInt(c, "sleep_fade_orig_vol", v); }
+
     // ---- アプリ内アップデート ----
     /** 最後に自動で更新確認した時刻（ms）。 */
     static long lastUpdateCheck(Context c) {

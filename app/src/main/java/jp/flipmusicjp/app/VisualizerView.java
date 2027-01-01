@@ -42,6 +42,10 @@ final class VisualizerView extends View {
     private boolean enabled = true;
     private boolean playing = false;
     private boolean dimmed = false;
+    private boolean circular = false;
+
+    /** 円形モード（放射状バー）。 */
+    void setCircular(boolean v) { if (circular != v) { circular = v; invalidate(); } }
     private boolean loopOn = false;
 
     // 表示レベル（平滑化済み）と目標レベル
@@ -308,6 +312,7 @@ final class VisualizerView extends View {
         int w = getWidth(), h = getHeight();
         if (w <= 0 || h <= 0) return;
         float dp = getResources().getDisplayMetrics().density;
+        if (circular) { drawCircular(canvas, w, h, dp); return; }
         float padX = 12 * dp;
         float trackW = w - padX * 2;
         float step = trackW / BANDS;
@@ -330,6 +335,35 @@ final class VisualizerView extends View {
         paint.setColor(0x2EFFFFFF);
         rect.set(padX, baseY - 0.7f * dp, padX + trackW, baseY + 0.7f * dp);
         canvas.drawRoundRect(rect, dp, dp, paint);
+    }
+
+    /** 円形ビジュアライザー: 中心から放射状に伸びるバー＋呼吸する核。 */
+    private void drawCircular(Canvas canvas, int w, int h, float dp) {
+        float cx = w / 2f, cy = h / 2f;
+        float baseR = Math.min(w, h) * 0.22f;
+        float maxLen = Math.min(w, h) * 0.30f;
+        paint.setShader(null);
+        paint.setStyle(Paint.Style.STROKE);
+        paint.setStrokeCap(Paint.Cap.ROUND);
+        paint.setStrokeWidth(2.6f * dp);
+        for (int i = 0; i < BANDS; i++) {
+            double ang = Math.PI * 2 * i / BANDS - Math.PI / 2;
+            float len = 2.5f * dp + levels[i] * maxLen;
+            paint.setColor(Appearance.withAlpha(accent,
+                    110 + (int) (130 * levels[i])));
+            canvas.drawLine(
+                    cx + (float) Math.cos(ang) * baseR,
+                    cy + (float) Math.sin(ang) * baseR,
+                    cx + (float) Math.cos(ang) * (baseR + len),
+                    cy + (float) Math.sin(ang) * (baseR + len), paint);
+        }
+        paint.setStyle(Paint.Style.FILL);
+        float coreR = baseR * (0.55f + 0.35f * overall);
+        paint.setColor(Appearance.withAlpha(accent, 200));
+        canvas.drawCircle(cx, cy, coreR, paint);
+        paint.setColor(0xCCFFFFFF);
+        canvas.drawCircle(cx - coreR * 0.3f, cy - coreR * 0.35f,
+                coreR * 0.28f, paint);
     }
 
     @Override protected void onVisibilityChanged(View changed, int visibility) {

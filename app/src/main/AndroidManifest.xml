@@ -7,6 +7,8 @@
     <uses-permission android:name="android.permission.FOREGROUND_SERVICE_SPECIAL_USE"/>
     <uses-permission android:name="android.permission.POST_NOTIFICATIONS"/>
     <uses-permission android:name="android.permission.RECEIVE_BOOT_COMPLETED"/>
+    <!-- Shizuku連携（任意。有効化したときだけ使う） -->
+    <uses-permission android:name="moe.shizuku.manager.permission.API_V23"/>
     <uses-permission android:name="android.permission.VIBRATE"/>
     <!-- アプリ内アップデート（GitHub Releases確認・APKダウンロード／インストール）用 -->
     <!-- オーディオビジュアライザーの実音声モード用（設定でONにしたときだけ要求。
@@ -58,6 +60,17 @@
         <provider android:name=".UpdateFileProvider"
             android:authorities="jp.flipmusicjp.app.fileprovider"
             android:exported="false" android:grantUriPermissions="true"/>
+        <service android:name=".IslandService" android:exported="false"
+            android:foregroundServiceType="specialUse">
+            <property android:name="android.app.PROPERTY_SPECIAL_USE_FGS_SUBTYPE"
+                android:value="Show a Dynamic Island style music pill overlay when the user enabled always-on island display."/>
+        </service>
+        <provider android:name="rikka.shizuku.ShizukuProvider"
+            android:authorities="jp.flipmusicjp.app.shizuku"
+            android:enabled="true" android:exported="true"
+            android:multiprocess="false"/>
+        <meta-data android:name="moe.shizuku.client.V3_SUPPORT"
+            android:value="true"/>
         <receiver android:name=".SleepReceiver" android:exported="false"/>
         <receiver android:name=".BootReceiver" android:exported="true">
             <intent-filter>

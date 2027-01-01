@@ -19,6 +19,10 @@ import android.graphics.ColorMatrixColorFilter;
 import android.graphics.Matrix;
 import android.graphics.Outline;
 import android.graphics.drawable.GradientDrawable;
+import android.hardware.Sensor;
+import android.hardware.SensorEvent;
+import android.hardware.SensorEventListener;
+import android.hardware.SensorManager;
 import android.media.AudioManager;
 import android.os.BatteryManager;
 import android.media.MediaMetadata;
@@ -87,7 +91,10 @@ public class MainActivity extends Activity {
     private View aodDim;
     private View dimView;
     private LinearLayout content;
-    private LinearLayout transportRow, volumeRow, seekBox, topRow;
+    private LiquidCapsuleLayout transportRow;
+    private LinearLayout volumeRow, seekBox, topRow;
+    private IslandView island;
+    private final Runnable collapseIslandRunnable = () -> { if (island != null) island.collapse(); };
     private FrameLayout artWrap;
     private TextView sourceLabel, title, artist, elapsed, total, volLabel, status, clock;
     private WaveProgressView progress;
@@ -95,7 +102,7 @@ public class MainActivity extends Activity {
     private String lastTrackKey = "";
     private TransportButton shuffleBtn, prevBtn, playBtn, nextBtn, plusBtn;
     private GlassButton volDownBtn, volUpBtn, gearBtn;
-    private Button actionBtn;
+    private LiquidTextButton actionBtn;
     private LinearLayout statusBox;
     private boolean coverMode = false;
     private boolean compactMode = false; // Flip4以前（小さいカバー画面）モード
@@ -173,6 +180,84 @@ public class MainActivity extends Activity {
                 }
             };
 
+    // 傾きスペキュラ＋シェイク検知（表示中のみ登録）
+    private SensorManager sensorManager;
+    private Sensor accelSensor;
+    private boolean sensorRegistered = false;
+    private float tiltSmoothX = 0f, tiltSmoothY = 0f;
+    private long lastShakeMs = 0L;
+    private int shakePeaks = 0;
+    private long shakeWindowStartMs = 0L;
+    private final SensorEventListener accelListener = new SensorEventListener() {
+        @Override public void onSensorChanged(SensorEvent e) {
+            if (e.values == null || e.values.length < 3) return;
+            float ax = e.values[0], ay = e.values[1], az = e.values[2];
+            // 傾き: 重力方向からスペキュラ移動量を作る（ローパス＋閾値）
+            float tx = Math.max(-1f, Math.min(1f, -ax / 6f));
+            float ty = Math.max(-1f, Math.min(1f, (ay - 6f) / 6f));
+            tiltSmoothX += (tx - tiltSmoothX) * 0.15f;
+            tiltSmoothY += (ty - tiltSmoothY) * 0.15f;
+            if (Math.abs(tiltSmoothX - Glass.tiltX) > 0.03f
+                    || Math.abs(tiltSmoothY - Glass.tiltY) > 0.03f) {
+                Glass.tiltX = tiltSmoothX;
+                Glass.tiltY = tiltSmoothY;
+                if (transportRow != null) transportRow.invalidate();
+                if (gearBtn != null) gearBtn.invalidate();
+                if (volDownBtn != null) volDownBtn.invalidate();
+                if (volUpBtn != null) volUpBtn.invalidate();
+            }
+            // シェイクで次の曲（設定ON時のみ。強い振りを短時間に2回で発火）
+            if (Prefs.shakeNext(MainActivity.this) && playing && !aodDimmed
+                    && (sheet == null || sheet.getVisibility() != View.VISIBLE)) {
+                double g = Math.sqrt(ax * ax + ay * ay + az * az) / 9.81;
+                long now = SystemClock.uptimeMillis();
+                if (g > 2.4) {
+                    if (now - shakeWindowStartMs > 900) {
+                        shakeWindowStartMs = now;
+                        shakePeaks = 0;
+                    }
+                    shakePeaks++;
+                    if (shakePeaks >= 2 && now - lastShakeMs > 2500) {
+                        lastShakeMs = now;
+                        shakePeaks = 0;
+                        haptic(playBtn);
+                        cmd(2);
+                        islandEvent("シェイクで次の曲", -1f);
+                    }
+                }
+            }
+        }
+        @Override public void onAccuracyChanged(Sensor sensor, int accuracy) {}
+    };
+
+    private void registerAccel() {
+        if (sensorRegistered || aodDimmed) return;
+        try {
+            if (sensorManager == null) {
+                sensorManager = (SensorManager) getSystemService(Context.SENSOR_SERVICE);
+            }
+            if (sensorManager == null) return;
+            if (accelSensor == null) {
+                accelSensor = sensorManager.getDefaultSensor(Sensor.TYPE_ACCELEROMETER);
+            }
+            if (accelSensor != null) {
+                // 10Hz相当。表示中のみ・減光で解除して電池配慮
+                sensorManager.registerListener(accelListener, accelSensor, 100_000);
+                sensorRegistered = true;
+            }
+        } catch (Exception ignored) {}
+    }
+
+    private void unregisterAccel() {
+        if (!sensorRegistered) return;
+        try {
+            if (sensorManager != null) sensorManager.unregisterListener(accelListener);
+        } catch (Exception ignored) {}
+        sensorRegistered = false;
+        Glass.tiltX = 0f;
+        Glass.tiltY = 0f;
+    }
+
     private final Handler handler = new Handler(Looper.getMainLooper());
     private final Runnable tick = new Runnable() {
         @Override public void run() {
@@ -183,6 +268,7 @@ public class MainActivity extends Activity {
             updateVolLabel();
             updateClock();
             updateSleepLabel();
+            maybeSleepFade();
             if (aodDimmed) updateAodOverlay();
             handler.postDelayed(this, 1000);
         }
@@ -380,6 +466,7 @@ public class MainActivity extends Activity {
             int style = Prefs.vizStyle(this);
             boolean glow = Prefs.vizEnabled(this) && style != 0 && !compactMode;
             playBtn.setGlowLevel(glow ? level : 0f);
+            if (island != null) island.setLevel(level);
         });
         LinearLayout.LayoutParams vizLp = new LinearLayout.LayoutParams(
                 LinearLayout.LayoutParams.MATCH_PARENT, dp(34));
@@ -439,7 +526,7 @@ public class MainActivity extends Activity {
         status.setMaxLines(3);
         status.setEllipsize(TextUtils.TruncateAt.END);
         statusBox.addView(status);
-        actionBtn = new Button(this);
+        actionBtn = new LiquidTextButton(this);
         actionBtn.setTextSize(16);
         actionBtn.setAllCaps(false);
         LinearLayout.LayoutParams actLp = new LinearLayout.LayoutParams(
@@ -455,7 +542,7 @@ public class MainActivity extends Activity {
         this.statusBox = statusBox;
 
         // トランスポート
-        transportRow = new LinearLayout(this);
+        transportRow = new LiquidCapsuleLayout(this);
         transportRow.setClipChildren(false);
         transportRow.setClipToPadding(false);
         transportRow.setOrientation(LinearLayout.HORIZONTAL);
@@ -509,6 +596,20 @@ public class MainActivity extends Activity {
                 dp(52), dp(220), Gravity.RIGHT | Gravity.CENTER_VERTICAL);
         voLp.setMargins(0, 0, dp(10), 0);
         root.addView(volumeOverlay, voLp);
+
+        // ダイナミックアイランド風ピル（アプリ内表示。上部中央に浮かぶ）
+        island = new IslandView(this);
+        island.setListener(new IslandView.Listener() {
+            @Override public void onPlayPause() { cmd(1); }
+            @Override public void onNext() { cmd(2); }
+            @Override public void onOpenApp() { /* 既にアプリ内 */ }
+        });
+        FrameLayout.LayoutParams islLp = new FrameLayout.LayoutParams(
+                FrameLayout.LayoutParams.WRAP_CONTENT,
+                FrameLayout.LayoutParams.WRAP_CONTENT,
+                Gravity.TOP | Gravity.CENTER_HORIZONTAL);
+        islLp.setMargins(0, dp(8), 0, 0);
+        root.addView(island, islLp);
 
         // 常時オン風モードの減光スクリム（タッチは透過）
         aodDim = new View(this);
@@ -750,9 +851,14 @@ public class MainActivity extends Activity {
             LinearLayout card = new LinearLayout(this);
             card.setOrientation(LinearLayout.VERTICAL);
             card.setPadding(dp(14), small ? dp(7) : dp(12), dp(14), small ? dp(7) : dp(12));
-            card.setBackground(sel
-                    ? Appearance.roundedStroke(0x33FFFFFF, dp(16), dp(2), accent)
-                    : Appearance.roundedStroke(0x1AFFFFFF, dp(16), dp(1), 0x33FFFFFF));
+            GradientDrawable cardBg = new GradientDrawable(
+                    GradientDrawable.Orientation.TL_BR,
+                    sel ? new int[]{0x40FFFFFF, 0x1AFFFFFF}
+                            : new int[]{0x26FFFFFF, 0x0FFFFFFF});
+            cardBg.setCornerRadius(dp(16));
+            cardBg.setStroke(sel ? dp(2) : Math.max(1, dp(1)),
+                    sel ? accent : 0x59FFFFFF);
+            card.setBackground(cardBg);
             TextView t = tv((sel ? "● " : "○ ") + defs[i][0],
                     small ? 14 : 16, Color.WHITE, true);
             t.setGravity(Gravity.LEFT);
@@ -771,12 +877,12 @@ public class MainActivity extends Activity {
             options.addView(card, cLp);
         }
 
-        Button confirm = new Button(this);
+        LiquidTextButton confirm = new LiquidTextButton(this);
         confirm.setText("このモードで始める");
         confirm.setTextSize(small ? 14 : 16);
         confirm.setAllCaps(false);
         confirm.setTextColor(Appearance.onColor(accent));
-        confirm.setBackground(Appearance.rounded(accent, dp(999)));
+        confirm.setLiquidStyle(Prefs.btnStyle(this), glassBackdrop, accent, true);
         confirm.setOnClickListener(v -> {
             Prefs.setDeviceMode(this, modeSelection);
             compactMode = modeSelection == Prefs.MODE_FLIP4;
@@ -823,7 +929,22 @@ public class MainActivity extends Activity {
         }
         if (actionBtn != null) {
             actionBtn.setTextColor(Appearance.onColor(accent));
-            actionBtn.setBackground(Appearance.rounded(accent, dp(999)));
+            actionBtn.setLiquidStyle(glassStyle, glassBackdrop, accent, true);
+        }
+        if (transportRow != null) {
+            transportRow.setCapsuleStyle(glassStyle, glassBackdrop, accent);
+        }
+        boolean capsule = glassStyle == Glass.MODE_LIQUID;
+        if (shuffleBtn != null) {
+            shuffleBtn.setInCapsule(capsule);
+            prevBtn.setInCapsule(capsule);
+            playBtn.setInCapsule(capsule);
+            nextBtn.setInCapsule(capsule);
+            plusBtn.setInCapsule(capsule);
+        }
+        if (island != null) {
+            island.setTrack(currentArt, currentTitle, currentArtist,
+                    playing, accent);
         }
         if (volumeOverlay != null) {
             volumeOverlay.setStyle(accent, glassStyle, glassBackdrop);
@@ -912,6 +1033,11 @@ public class MainActivity extends Activity {
         int vizStyle = Prefs.vizStyle(this);
         visualizer.setEnabledViz(vizOn);
         visualizer.setBarsVisible(vizOn && vizStyle != 1);
+        visualizer.setCircular(Prefs.vizShape(this) == 1);
+        if (island != null) {
+            island.setVisibility(Prefs.islandMode(this) == 0 || aodDimmed
+                    ? View.GONE : View.VISIBLE);
+        }
         visualizer.setRealWanted(vizOn && Prefs.vizReal(this)
                 && hasRecordPermission());
         if (!vizOn || vizStyle == 0 || compactMode) playBtn.setGlowLevel(0f);
@@ -1253,6 +1379,7 @@ public class MainActivity extends Activity {
                 am.setAndAllowWhileIdle(AlarmManager.RTC_WAKEUP, end, pi);
             }
             toast(minutes + "分後に再生を止めます");
+            islandEvent("スリープ " + minutes + "分", -1f);
         }
         haptic(gearBtn);
         updateSleepLabel();
@@ -1270,6 +1397,34 @@ public class MainActivity extends Activity {
         long min = (remain + 59_999L) / 60_000L;
         sleepLabel.setText("スリープ " + min + "分  ");
         sleepLabel.setVisibility(compactMode ? View.GONE : View.VISIBLE);
+    }
+
+    /**
+     * スリープ終了30秒前から音量を徐々に下げる（フェードアウト）。
+     * 元の音量は保存し、SleepReceiverが一時停止後に復元する。
+     * アプリ表示中のみ動作する（画面OFF中は通常どおり停止のみ）。
+     */
+    private void maybeSleepFade() {
+        if (!Prefs.sleepFade(this) || audio == null || !playing) return;
+        long end = Prefs.sleepEndMs(this);
+        if (end <= 0) return;
+        long remain = end - System.currentTimeMillis();
+        if (remain > 30_000L || remain <= 0) return;
+        try {
+            int cur = audio.getStreamVolume(AudioManager.STREAM_MUSIC);
+            int orig = Prefs.sleepFadeOrigVol(this);
+            if (orig < 0) {
+                Prefs.setSleepFadeOrigVol(this, cur);
+                orig = cur;
+            }
+            if (orig <= 1) return;
+            float frac = remain / 30_000f; // 1→0
+            int target = Math.max(1, Math.round(orig * (0.15f + 0.85f * frac)));
+            if (target < cur) {
+                audio.setStreamVolume(AudioManager.STREAM_MUSIC, target, 0);
+                updateVolLabel();
+            }
+        } catch (Exception ignored) {}
     }
 
     // ---------- リピート ----------
@@ -1457,7 +1612,7 @@ public class MainActivity extends Activity {
         headTitle.setGravity(Gravity.LEFT | Gravity.CENTER_VERTICAL);
         head.addView(headTitle, new LinearLayout.LayoutParams(0,
                 LinearLayout.LayoutParams.WRAP_CONTENT, 1f));
-        Button close = new Button(this);
+        LiquidTextButton close = new LiquidTextButton(this);
         close.setText("✕");
         close.setTextSize(15);
         close.setAllCaps(false);
@@ -1465,7 +1620,7 @@ public class MainActivity extends Activity {
         close.setMinHeight(0); close.setMinimumHeight(0);
         close.setPadding(0, 0, 0, 0);
         close.setTextColor(Color.WHITE);
-        close.setBackground(Appearance.oval(0x26FFFFFF, 0, 0));
+        styleLiquid(close, false);
         close.setContentDescription("閉じる");
         close.setOnClickListener(v -> toggleSheet());
         head.addView(close, new LinearLayout.LayoutParams(dp(38), dp(38)));
@@ -1497,11 +1652,31 @@ public class MainActivity extends Activity {
             panel.setLayoutParams(lp);
             sheet.setVisibility(View.VISIBLE);
             sheet.setAlpha(0f);
-            sheet.animate().alpha(1f).setDuration(160).start();
+            // 小さいピルから膨らむ出現モーフ
+            panel.setPivotX(panel.getWidth() > 0 ? panel.getWidth() / 2f
+                    : root.getWidth() / 2f);
+            panel.setPivotY(panel.getHeight() > 0 ? panel.getHeight()
+                    : root.getHeight());
+            panel.setScaleX(0.92f);
+            panel.setScaleY(0.94f);
+            panel.setTranslationY(dp(24));
+            sheet.animate().alpha(1f).setDuration(220).start();
+            panel.animate().scaleX(1f).scaleY(1f).translationY(0f)
+                    .setDuration(360)
+                    .setInterpolator(new android.view.animation.OvershootInterpolator(0.8f))
+                    .start();
         } else {
             sheet.setVisibility(View.GONE);
             resetAodIdleTimer();
         }
+    }
+
+    /** ボタン類すべてを現在のボタンスタイル（既定リキッド）で統一する。 */
+    private void styleLiquid(LiquidTextButton btn, boolean selected) {
+        if (btn == null) return;
+        btn.setLiquidStyle(Prefs.btnStyle(this), glassBackdrop,
+                displayedAccent != 0 ? displayedAccent : Appearance.accent(this),
+                selected);
     }
 
     private TextView sectionLabel(String s) {
@@ -1526,7 +1701,7 @@ public class MainActivity extends Activity {
                 parent.addView(row);
             }
             final int idx = i;
-            Button chip = new Button(this);
+            LiquidTextButton chip = new LiquidTextButton(this);
             chip.setText(labels[i]);
             chip.setTextSize(13);
             chip.setAllCaps(false);
@@ -1535,15 +1710,9 @@ public class MainActivity extends Activity {
             chip.setPadding(dp(2), dp(8), dp(2), dp(8));
             chip.setSingleLine(true);
             int accent = Appearance.accent(this);
-            if (i == selected) {
-                chip.setTextColor(Appearance.onColor(accent));
-                chip.setBackground(Appearance.rounded(accent, dp(999)));
-            } else {
-                chip.setTextColor(0xE6FFFFFF);
-                // チップはシートより不透明でリムを鋭く（素材の階層）
-                chip.setBackground(Appearance.roundedStroke(
-                        0x2EFFFFFF, dp(999), Math.max(1, dp(1)), 0x59FFFFFF));
-            }
+            chip.setTextColor(i == selected
+                    ? Appearance.onColor(accent) : 0xE6FFFFFF);
+            styleLiquid(chip, i == selected);
             chip.setOnClickListener(v -> onPick.run(idx));
             LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(0, dp(42), 1f);
             lp.setMargins(dp(3), dp(3), dp(3), dp(3));
@@ -1571,10 +1740,31 @@ public class MainActivity extends Activity {
         Switch sw = new Switch(this);
         sw.setChecked(checked);
         int accent = Appearance.accent(this);
-        sw.setThumbTintList(ColorStateList.valueOf(Color.WHITE));
-        sw.setTrackTintList(new ColorStateList(
-                new int[][]{{android.R.attr.state_checked}, {}},
-                new int[]{accent, 0x40FFFFFF}));
+        // つまみはガラス球風、トラックは溝（リキッド素材に統一）
+        GradientDrawable thumb = new GradientDrawable(
+                GradientDrawable.Orientation.TL_BR,
+                new int[]{0xFFFFFFFF, 0xD9FFFFFF, 0x99FFFFFF});
+        thumb.setShape(GradientDrawable.OVAL);
+        thumb.setStroke(Math.max(1, dp(1)), 0x59FFFFFF);
+        sw.setThumbDrawable(thumb);
+        GradientDrawable trackOn = new GradientDrawable(
+                GradientDrawable.Orientation.TOP_BOTTOM,
+                new int[]{Appearance.withAlpha(accent, 0xE6),
+                        Appearance.withAlpha(accent, 0x99)});
+        trackOn.setCornerRadius(dp(999));
+        trackOn.setStroke(Math.max(1, dp(1)), 0x59FFFFFF);
+        GradientDrawable trackOff = new GradientDrawable(
+                GradientDrawable.Orientation.TOP_BOTTOM,
+                new int[]{0x40FFFFFF, 0x26FFFFFF});
+        trackOff.setCornerRadius(dp(999));
+        trackOff.setStroke(Math.max(1, dp(1)), 0x33FFFFFF);
+        android.graphics.drawable.StateListDrawable track =
+                new android.graphics.drawable.StateListDrawable();
+        track.addState(new int[]{android.R.attr.state_checked}, trackOn);
+        track.addState(new int[]{}, trackOff);
+        sw.setTrackDrawable(track);
+        sw.setThumbTintList(null);
+        sw.setTrackTintList(null);
         sw.setOnCheckedChangeListener((v, c) -> onChange.run(c));
         row.addView(sw);
         row.setOnClickListener(v -> sw.setChecked(!sw.isChecked()));
@@ -1650,13 +1840,12 @@ public class MainActivity extends Activity {
                 n++;
             }
         }
-        Button clearBtn = new Button(this);
+        LiquidTextButton clearBtn = new LiquidTextButton(this);
         clearBtn.setText("履歴を消す");
         clearBtn.setTextSize(13);
         clearBtn.setAllCaps(false);
         clearBtn.setTextColor(0xE6FFFFFF);
-        clearBtn.setBackground(Appearance.roundedStroke(
-                0x1AFFFFFF, dp(999), Math.max(1, dp(1)), 0x2EFFFFFF));
+        styleLiquid(clearBtn, false);
         clearBtn.setOnClickListener(v -> {
             Prefs.clearHistory(this);
             rebuildSettingsKeepingScroll();
@@ -1905,24 +2094,23 @@ public class MainActivity extends Activity {
 
         // 共有・リピート
         sheetContent.addView(sectionLabel("ナウプレ・リピート"));
-        Button shareBtn = new Button(this);
+        LiquidTextButton shareBtn = new LiquidTextButton(this);
         shareBtn.setText("ナウプレを共有（カード画像）");
         shareBtn.setTextSize(15);
         shareBtn.setAllCaps(false);
         shareBtn.setTextColor(Appearance.onColor(accent));
-        shareBtn.setBackground(Appearance.rounded(accent, dp(999)));
+        styleLiquid(shareBtn, true);
         shareBtn.setOnClickListener(v -> shareNowPlaying());
         LinearLayout.LayoutParams shLp = new LinearLayout.LayoutParams(
                 LinearLayout.LayoutParams.MATCH_PARENT, dp(46));
         shLp.setMargins(0, dp(2), 0, dp(8));
         sheetContent.addView(shareBtn, shLp);
-        Button repeatBtn = new Button(this);
+        LiquidTextButton repeatBtn = new LiquidTextButton(this);
         repeatBtn.setText("リピートを切り替える");
         repeatBtn.setTextSize(15);
         repeatBtn.setAllCaps(false);
         repeatBtn.setTextColor(0xE6FFFFFF);
-        repeatBtn.setBackground(Appearance.roundedStroke(
-                0x1AFFFFFF, dp(999), Math.max(1, dp(1)), 0x2EFFFFFF));
+        styleLiquid(repeatBtn, false);
         repeatBtn.setOnClickListener(v -> onRepeat());
         sheetContent.addView(repeatBtn, new LinearLayout.LayoutParams(
                 LinearLayout.LayoutParams.MATCH_PARENT, dp(46)));
@@ -1936,6 +2124,113 @@ public class MainActivity extends Activity {
         sheetContent.addView(sectionLabel("最近聴いた曲"));
         addHistoryViews(sheetContent);
 
+        // アイランド（ダイナミックアイランド風ピル）
+        sheetContent.addView(sectionLabel("アイランド表示"));
+        addChips(sheetContent,
+                new String[]{"オフ", "アプリ内のみ", "常時表示"},
+                Prefs.islandMode(this), idx -> {
+                    Prefs.setIslandMode(this, idx);
+                    if (idx == 2) {
+                        if (canDrawOverlays()) {
+                            IslandService.start(this);
+                            toast("常時表示アイランドを有効にしました");
+                        } else {
+                            toast("「他のアプリの上に表示」の許可が必要です");
+                            openOverlaySettings();
+                        }
+                    } else {
+                        IslandService.stop(this);
+                    }
+                    applyAppearance();
+                    rebuildSettingsKeepingScroll();
+                });
+        TextView islandNote = tv("上部の黒いピルが曲変更・音量・再生状態で"
+                + "モーフィング拡大します。タップで展開、展開時は再生／次曲も"
+                + "操作できます。「常時表示」は他アプリの上にも出すため"
+                + "「他のアプリの上に表示」の許可が必要です（有効化したときだけ"
+                + "要求します）。カバー画面ではOne UIの制限で出ない場合があります。",
+                11, 0x80FFFFFF, false);
+        islandNote.setGravity(Gravity.LEFT);
+        sheetContent.addView(islandNote);
+
+        // おもろい機能
+        sheetContent.addView(sectionLabel("おもろい機能"));
+        addToggle(sheetContent, "シェイクで次の曲", Prefs.shakeNext(this), c -> {
+            Prefs.setShakeNext(this, c);
+            toast(c ? "強く2回振ると次の曲へ（表示中のみ）"
+                    : "シェイク操作をOFFにしました");
+        });
+        addToggle(sheetContent, "スリープ終了前にフェードアウト",
+                Prefs.sleepFade(this), c -> Prefs.setSleepFade(this, c));
+        sheetContent.addView(sectionLabel("ビジュアライザーの形"));
+        addChips(sheetContent, new String[]{"バー", "円形"},
+                Prefs.vizShape(this), idx -> {
+                    Prefs.setVizShape(this, idx);
+                    applyAppearance();
+                    rebuildSettingsKeepingScroll();
+                });
+        TextView funNote = tv("シェイクは誤爆防止のため強く2回振ったときだけ"
+                + "反応し、アプリ表示中のみ有効です。フェードアウトは終了30秒前から"
+                + "音量を下げ、停止後に元の音量へ戻します（表示中のみ）。",
+                11, 0x80FFFFFF, false);
+        funNote.setGravity(Gravity.LEFT);
+        sheetContent.addView(funNote);
+
+        // Shizuku連携（任意）
+        sheetContent.addView(sectionLabel("Shizuku連携（任意）"));
+        TextView shizukuStatus = tv(ShizukuHelper.statusText(this),
+                13, 0xE6FFFFFF, false);
+        shizukuStatus.setGravity(Gravity.LEFT);
+        sheetContent.addView(shizukuStatus);
+        LiquidTextButton shizukuBtn = new LiquidTextButton(this);
+        shizukuBtn.setText(ShizukuHelper.isGranted(this)
+                ? "カバー画面へ表示テスト" : "Shizukuの許可を求める");
+        shizukuBtn.setTextSize(15);
+        shizukuBtn.setAllCaps(false);
+        shizukuBtn.setTextColor(0xE6FFFFFF);
+        styleLiquid(shizukuBtn, false);
+        shizukuBtn.setOnClickListener(v -> {
+            if (ShizukuHelper.isGranted(this)) {
+                ShizukuHelper.launchOnCoverDisplay(this,
+                        msg -> runOnUiThread(() -> {
+                            toast(msg);
+                            rebuildSettingsKeepingScroll();
+                        }));
+            } else {
+                ShizukuHelper.requestPermission(this,
+                        msg -> runOnUiThread(() -> {
+                            toast(msg);
+                            rebuildSettingsKeepingScroll();
+                        }));
+            }
+        });
+        LinearLayout.LayoutParams skLp = new LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.MATCH_PARENT, dp(46));
+        skLp.setMargins(0, dp(8), 0, 0);
+        sheetContent.addView(shizukuBtn, skLp);
+        if (ShizukuHelper.isGranted(this)) {
+            LiquidTextButton grantBtn = new LiquidTextButton(this);
+            grantBtn.setText("必要な権限をまとめて付与");
+            grantBtn.setTextSize(15);
+            grantBtn.setAllCaps(false);
+            grantBtn.setTextColor(0xE6FFFFFF);
+            styleLiquid(grantBtn, false);
+            grantBtn.setOnClickListener(v ->
+                    ShizukuHelper.grantSetupPermissions(this,
+                            msg -> runOnUiThread(() -> toast(msg))));
+            LinearLayout.LayoutParams gLp2 = new LinearLayout.LayoutParams(
+                    LinearLayout.LayoutParams.MATCH_PARENT, dp(46));
+            gLp2.setMargins(0, dp(8), 0, 0);
+            sheetContent.addView(grantBtn, gLp2);
+        }
+        TextView shizukuNote = tv("Shizukuが入っていて許可された場合だけ、"
+                + "シェル権限でカバー画面へ直接起動したり、通知アクセス等の"
+                + "権限付与を簡略化できます。無くても従来どおり使えます。"
+                + "One UIの制限でカバー画面に出ない場合があります（実機未確認）。",
+                11, 0x80FFFFFF, false);
+        shizukuNote.setGravity(Gravity.LEFT);
+        sheetContent.addView(shizukuNote);
+
         // 自動表示
         sheetContent.addView(sectionLabel("自動表示"));
         autoShowCheck = new CheckBox(this);
@@ -1943,6 +2238,13 @@ public class MainActivity extends Activity {
         autoShowCheck.setTextColor(Color.WHITE);
         autoShowCheck.setTextSize(15);
         autoShowCheck.setButtonTintList(ColorStateList.valueOf(accent));
+        GradientDrawable autoShowCheckBg = new GradientDrawable(
+                GradientDrawable.Orientation.TL_BR,
+                new int[]{0x2EFFFFFF, 0x14FFFFFF});
+        autoShowCheckBg.setCornerRadius(dp(999));
+        autoShowCheckBg.setStroke(Math.max(1, dp(1)), 0x40FFFFFF);
+        autoShowCheck.setBackground(autoShowCheckBg);
+        autoShowCheck.setPadding(dp(12), dp(8), dp(12), dp(8));
         autoShowCheck.setChecked(Prefs.autoShow(this));
         autoShowCheck.setOnCheckedChangeListener((v, checked) -> {
             if (!suppressToggleEvents) onAutoShowToggled(checked);
@@ -1954,6 +2256,13 @@ public class MainActivity extends Activity {
         onlyPlayingCheck.setTextColor(Color.WHITE);
         onlyPlayingCheck.setTextSize(15);
         onlyPlayingCheck.setButtonTintList(ColorStateList.valueOf(accent));
+        GradientDrawable onlyPlayingCheckBg = new GradientDrawable(
+                GradientDrawable.Orientation.TL_BR,
+                new int[]{0x2EFFFFFF, 0x14FFFFFF});
+        onlyPlayingCheckBg.setCornerRadius(dp(999));
+        onlyPlayingCheckBg.setStroke(Math.max(1, dp(1)), 0x40FFFFFF);
+        onlyPlayingCheck.setBackground(onlyPlayingCheckBg);
+        onlyPlayingCheck.setPadding(dp(12), dp(8), dp(12), dp(8));
         onlyPlayingCheck.setChecked(Prefs.onlyPlaying(this));
         onlyPlayingCheck.setOnCheckedChangeListener((v, checked) -> {
             if (!suppressToggleEvents) Prefs.setOnlyPlaying(this, checked);
@@ -1964,12 +2273,12 @@ public class MainActivity extends Activity {
         settingsNote.setGravity(Gravity.LEFT);
         sheetContent.addView(settingsNote);
 
-        overlayBtn = new Button(this);
+        overlayBtn = new LiquidTextButton(this);
         overlayBtn.setText("「他のアプリの上に表示」を許可する");
         overlayBtn.setTextSize(15);
         overlayBtn.setAllCaps(false);
         overlayBtn.setTextColor(Appearance.onColor(accent));
-        overlayBtn.setBackground(Appearance.rounded(accent, dp(999)));
+        styleLiquid((LiquidTextButton) overlayBtn, true);
         overlayBtn.setOnClickListener(v -> openOverlaySettings());
         LinearLayout.LayoutParams oLp = new LinearLayout.LayoutParams(
                 LinearLayout.LayoutParams.MATCH_PARENT, dp(46));
@@ -1985,11 +2294,11 @@ public class MainActivity extends Activity {
         updateStatus = tv("", 13, 0x99FFFFFF, false);
         updateStatus.setGravity(Gravity.LEFT);
         sheetContent.addView(updateStatus);
-        updateBtn = new Button(this);
+        updateBtn = new LiquidTextButton(this);
         updateBtn.setTextSize(15);
         updateBtn.setAllCaps(false);
         updateBtn.setTextColor(Appearance.onColor(accent));
-        updateBtn.setBackground(Appearance.rounded(accent, dp(999)));
+        styleLiquid((LiquidTextButton) updateBtn, true);
         updateBtn.setOnClickListener(v -> onUpdateButton());
         LinearLayout.LayoutParams uLp = new LinearLayout.LayoutParams(
                 LinearLayout.LayoutParams.MATCH_PARENT, dp(46));
@@ -2036,6 +2345,8 @@ public class MainActivity extends Activity {
         } catch (Exception ignored) {}
         refreshController();
         handler.post(tick);
+        registerAccel();
+        if (Prefs.islandMode(this) == 2) IslandService.start(this);
         visualizer.resume();
         visualizer.setPlaying(playing);
         updateFrameLoop();
@@ -2061,6 +2372,7 @@ public class MainActivity extends Activity {
             }
         } catch (Exception ignored) {}
         stopFrameLoop();
+        unregisterAccel();
         visualizer.suspend();
         exitAodDim();
         handler.removeCallbacksAndMessages(null);
@@ -2232,7 +2544,8 @@ public class MainActivity extends Activity {
         String trackKey = (t != null ? t : "") + "\n" + (a != null ? a : "");
         progress.setSeed(trackKey);
         visualizer.setSeed(trackKey);
-        if (!trackKey.equals(lastTrackKey)) {
+        boolean trackChanged = !trackKey.equals(lastTrackKey);
+        if (trackChanged) {
             if (!lastTrackKey.isEmpty()) crossfadeTrack();
             PlaybackState ps = controller != null
                     ? controller.getPlaybackState() : null;
@@ -2260,6 +2573,9 @@ public class MainActivity extends Activity {
         applyAppearance();
         updateProgress();
         MusicWidgetProvider.updateAll(this);
+        if (trackChanged && !currentTitle.isEmpty() && resumed) {
+            islandEvent("", -1f);
+        }
     }
 
     /** 曲が変わったときの小さなクロスフェード（ジャケット＋曲名）。 */
@@ -2282,8 +2598,13 @@ public class MainActivity extends Activity {
     }
 
     private void showState(PlaybackState s) {
+        boolean wasPlaying = playing;
         playing = s != null && s.getState() == PlaybackState.STATE_PLAYING;
         playBtn.setPlaying(playing);
+        if (island != null) island.setPlaying(playing);
+        if (wasPlaying != playing && resumed && !currentTitle.isEmpty()) {
+            islandEvent(playing ? "再生中" : "一時停止", -1f);
+        }
         visualizer.setPlaying(playing);
         updateFrameLoop();
         updateProgress();
@@ -2357,8 +2678,26 @@ public class MainActivity extends Activity {
     }
 
     /** 独自音量オーバーレイを表示し、1.6秒後にフェードアウトする。 */
+    /** アイランドにイベント表示（数秒で収束）。アプリ内アイランド有効時のみ。 */
+    private void islandEvent(String text, float volFrac) {
+        if (island == null || Prefs.islandMode(this) == 0 || aodDimmed) return;
+        island.setTrack(currentArt, currentTitle, currentArtist, playing,
+                displayedAccent != 0 ? displayedAccent : targetAccent());
+        island.showEvent(text, volFrac);
+        handler.removeCallbacks(collapseIslandRunnable);
+        handler.postDelayed(collapseIslandRunnable, 3200);
+    }
+
     private void showVolumeOverlay() {
         if (volumeOverlay == null || audio == null) return;
+        // アイランド有効時は音量もアイランドで見せ、二重表示しない
+        if (Prefs.islandMode(this) != 0 && !aodDimmed && island != null) {
+            int cur0 = audio.getStreamVolume(AudioManager.STREAM_MUSIC);
+            int max0 = audio.getStreamMaxVolume(AudioManager.STREAM_MUSIC);
+            float f0 = max0 <= 0 ? 0f : (float) cur0 / (float) max0;
+            islandEvent("", f0);
+            return;
+        }
         int cur = audio.getStreamVolume(AudioManager.STREAM_MUSIC);
         int max = audio.getStreamMaxVolume(AudioManager.STREAM_MUSIC);
         boolean muted = false;
@@ -2382,8 +2721,21 @@ public class MainActivity extends Activity {
         }
         handler.removeCallbacks(hideVolumeRunnable);
         volumeOverlay.animate().cancel();
+        boolean wasHidden = volumeOverlay.getVisibility() != View.VISIBLE;
         volumeOverlay.setVisibility(View.VISIBLE);
-        volumeOverlay.animate().alpha(1f).setDuration(140).start();
+        if (wasHidden) {
+            // 小さいピルから膨らむ出現モーフ
+            volumeOverlay.setPivotX(volumeOverlay.getWidth());
+            volumeOverlay.setPivotY(volumeOverlay.getHeight() / 2f);
+            volumeOverlay.setScaleX(0.55f);
+            volumeOverlay.setScaleY(0.55f);
+            volumeOverlay.animate().alpha(1f).scaleX(1f).scaleY(1f)
+                    .setDuration(320)
+                    .setInterpolator(new android.view.animation.OvershootInterpolator(1.1f))
+                    .start();
+        } else {
+            volumeOverlay.animate().alpha(1f).setDuration(140).start();
+        }
         handler.postDelayed(hideVolumeRunnable, 1600);
     }
 
@@ -2837,6 +3189,8 @@ public class MainActivity extends Activity {
         if (aodOverlay != null) aodOverlay.setVisibility(View.VISIBLE);
         if (content != null) content.setAlpha(0.55f);
         visualizer.setDimmed(true);
+        unregisterAccel();
+        if (island != null) island.setVisibility(View.GONE);
         if (playBtn != null) playBtn.setMorphEnabled(false);
         aodShiftStep = 0;
         applyAodShift();
@@ -2857,6 +3211,10 @@ public class MainActivity extends Activity {
         if (aodDim != null) aodDim.setVisibility(View.GONE);
         if (aodOverlay != null) aodOverlay.setVisibility(View.GONE);
         visualizer.setDimmed(false);
+        if (resumed) registerAccel();
+        if (island != null && Prefs.islandMode(this) != 0) {
+            island.setVisibility(View.VISIBLE);
+        }
         if (playBtn != null) playBtn.setMorphEnabled(true);
         if (content != null) {
             content.setAlpha(1f);

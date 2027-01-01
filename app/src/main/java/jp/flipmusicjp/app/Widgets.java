@@ -14,6 +14,8 @@ import android.graphics.RectF;
 import android.graphics.Shader;
 import android.util.TypedValue;
 import android.view.MotionEvent;
+import android.widget.Button;
+import android.widget.LinearLayout;
 import android.view.animation.DecelerateInterpolator;
 import android.view.View;
 
@@ -42,6 +44,9 @@ final class Glass {
     static final int MODE_STANDARD = 0;
     static final int MODE_GLASS = 1;
     static final int MODE_LIQUID = 2;
+
+    /** 端末の傾き -1..1（スペキュラ方向の微移動用。表示中のみ更新）。 */
+    static float tiltX = 0f, tiltY = 0f;
 
     private static final Paint p = new Paint(Paint.ANTI_ALIAS_FLAG);
     private static final Path clip = new Path();
@@ -186,16 +191,25 @@ final class Glass {
         boolean drewArt = drawArt(canvas, host, b, bd, 1.03f, 0.015f);
         if (!drewArt) drawGradientBase(canvas, b, bd);
 
-        // 外周10%の縁リングだけ強く屈折させる（厚いガラスの縁）
+        // 外周の縁リングを多段で屈折させる（厚いガラスの縁）。
+        // 外側ほど強く、内側へ向けて段階的に等倍へ戻すと
+        // レンズの曲面らしく像が流れる。
         if (drewArt) {
-            float inset = Math.min(b.width(), b.height()) * 0.10f;
-            RectF inner = new RectF(b);
-            inner.inset(inset, inset);
-            if (inner.width() > 4 && inner.height() > 4) {
+            float minSide = Math.min(b.width(), b.height());
+            float[] ringInsets = {0.16f, 0.10f, 0.05f};
+            float[] ringLens = tallPill
+                    ? new float[]{1.08f, 1.16f, 1.26f}
+                    : new float[]{1.14f, 1.30f, 1.52f};
+            float[] ringShift = {0.03f, 0.06f, 0.10f};
+            for (int i = 0; i < ringInsets.length; i++) {
+                float inset = minSide * ringInsets[i];
+                RectF inner = new RectF(b);
+                inner.inset(inset, inset);
+                if (inner.width() <= 4 || inner.height() <= 4) continue;
                 canvas.save();
                 canvas.clipOutPath(shapePath(inner,
                         Math.max(0, radius - inset)));
-                drawArt(canvas, host, b, bd, tallPill ? 1.22f : 1.5f, 0.09f);
+                drawArt(canvas, host, b, bd, ringLens[i], ringShift[i]);
                 canvas.restore();
             }
         }
@@ -225,17 +239,24 @@ final class Glass {
             canvas.drawRect(b, p);
         }
 
-        // 方向性スペキュラ: 左上から入る極細の帯（光方向は画面で固定）
-        p.setShader(new LinearGradient(b.left, b.top,
-                b.left + b.width() * 0.75f, b.top + b.height() * 0.75f,
-                new int[]{0x4DFFFFFF, 0x14FFFFFF, 0x00FFFFFF},
+        // 方向性スペキュラ: 左上から入る極細の帯。
+        // 端末の傾きで光源方向がわずかに動く（±8%まで）。
+        float tx = tiltX * b.width() * 0.08f;
+        float ty = tiltY * b.height() * 0.06f;
+        int specMid = tintAccent != 0
+                ? Appearance.withAlpha(tintAccent, 0x2E) : 0x14FFFFFF;
+        p.setShader(new LinearGradient(b.left + tx, b.top + ty,
+                b.left + b.width() * 0.75f + tx, b.top + b.height() * 0.75f + ty,
+                new int[]{0x4DFFFFFF, specMid, 0x00FFFFFF},
                 new float[]{0f, 0.32f, 0.62f}, Shader.TileMode.CLAMP));
         canvas.drawRect(b, p);
         p.setShader(null);
 
-        // 押下点（未押下時は左上寄り）へ寄る小さな鏡面ハイライト
-        float hx = b.left + b.width() * (pressed ? pressFx : 0.32f);
-        float hy = b.top + b.height() * (pressed ? pressFy : 0.18f);
+        // 押下点（未押下時は左上寄り＋傾き）へ寄る小さな鏡面ハイライト
+        float hx = b.left + b.width() * (pressed ? pressFx : 0.32f)
+                + (pressed ? 0 : tx);
+        float hy = b.top + b.height() * (pressed ? pressFy : 0.18f)
+                + (pressed ? 0 : ty);
         float hr = Math.max(b.width(), b.height()) * (pressed ? 0.42f : 0.5f);
         p.setShader(new RadialGradient(hx, hy, hr,
                 new int[]{pressed ? 0x59FFFFFF : 0x38FFFFFF, 0x00FFFFFF},
@@ -252,27 +273,35 @@ final class Glass {
 
         canvas.restore();
 
-        // 色収差は外周2pxだけ、ごく薄く
+        // 色収差は外周だけ。v5.2で少し強くしてレンズ感を出す
         p.setStyle(Paint.Style.STROKE);
-        p.setStrokeWidth(Math.max(1f, 0.7f * dp));
+        p.setStrokeWidth(Math.max(1f, 0.9f * dp));
         RectF rim = new RectF(b);
-        rim.inset(0.7f * dp, 0.7f * dp);
-        float rimRadius = Math.max(0, radius - 0.7f * dp);
+        rim.inset(0.8f * dp, 0.8f * dp);
+        float rimRadius = Math.max(0, radius - 0.8f * dp);
         canvas.save();
-        canvas.translate(-0.7f * dp, -0.7f * dp);
-        p.setColor(0x2E7FE7FF);
+        canvas.translate(-1.0f * dp, -1.0f * dp);
+        p.setColor(0x3A7FE7FF);
         canvas.drawPath(shapePath(rim, rimRadius), p);
         canvas.restore();
         canvas.save();
-        canvas.translate(0.7f * dp, 0.7f * dp);
-        p.setColor(0x26FF8FD8);
+        canvas.translate(1.0f * dp, 1.0f * dp);
+        p.setColor(0x2EFF8FD8);
         canvas.drawPath(shapePath(rim, rimRadius), p);
         canvas.restore();
 
-        // リム: 左上が明るく右下は暗い（全周均一の白線にしない）
+        // リム: 左上が明るく右下は暗い（全周均一の白線にしない）。
+        // アクセント色を縁の内部反射として薄く混ぜる。
+        int rimBright = tintAccent != 0
+                ? Appearance.mix(0xFFFFFFFF, tintAccent, 0.22f) : 0xFFFFFFFF;
+        int rimDark = tintAccent != 0
+                ? Appearance.withAlpha(
+                        Appearance.mix(0xFF000000, tintAccent, 0.18f), 0x66)
+                : 0x66000000;
         p.setStrokeWidth(Math.max(1f, 1.2f * dp));
         p.setShader(new LinearGradient(b.left, b.top, b.right, b.bottom,
-                new int[]{0xD9FFFFFF, 0x40FFFFFF, 0x14FFFFFF, 0x66000000},
+                new int[]{Appearance.withAlpha(rimBright, 0xD9),
+                        0x40FFFFFF, 0x14FFFFFF, rimDark},
                 new float[]{0f, 0.35f, 0.72f, 1f}, Shader.TileMode.CLAMP));
         canvas.drawPath(shapePath(rim, rimRadius), p);
         p.setShader(null);
@@ -360,6 +389,12 @@ final class TransportButton extends View {
     private float morph = 0f; // 0=再生三角 1=一時停止バー（頂点補間）
     private ValueAnimator morphAnim;
     private boolean morphEnabled = true;
+    private boolean inCapsule = false;
+    private float lastTouchX, lastTouchY;
+    private long lastTouchMs;
+
+    /** カプセル統合時: 自前のガラス面を描かずアイコンだけ載せる。 */
+    void setInCapsule(boolean v) { if (inCapsule != v) { inCapsule = v; invalidate(); } }
 
     /** 常時オン風の減光中など、動きを止めたいときに使う。 */
     void setMorphEnabled(boolean enabled) {
@@ -434,6 +469,8 @@ final class TransportButton extends View {
         switch (e.getActionMasked()) {
             case MotionEvent.ACTION_DOWN:
                 pressedVisual = true;
+                lastTouchX = e.getX(); lastTouchY = e.getY();
+                lastTouchMs = e.getEventTime();
                 if (getWidth() > 0) pressFx = e.getX() / getWidth();
                 if (getHeight() > 0) pressFy = e.getY() / getHeight();
                 invalidate();
@@ -447,6 +484,18 @@ final class TransportButton extends View {
                 if (pressedVisual && glassStyle == Glass.MODE_LIQUID) {
                     if (getWidth() > 0) pressFx = e.getX() / getWidth();
                     if (getHeight() > 0) pressFy = e.getY() / getHeight();
+                    // 速度連動の非対称な伸び（液体のたわみ）
+                    long now = e.getEventTime();
+                    long dt = Math.max(1, now - lastTouchMs);
+                    float vx = (e.getX() - lastTouchX) / dt * 1000f;
+                    float vy = (e.getY() - lastTouchY) / dt * 1000f;
+                    float sx = 0.97f + Math.max(-0.04f,
+                            Math.min(0.06f, Math.abs(vx) / 1800f * 0.06f));
+                    float sy = 0.97f + Math.max(-0.04f,
+                            Math.min(0.06f, Math.abs(vy) / 1800f * 0.06f));
+                    setScaleX(sx); setScaleY(sy);
+                    lastTouchX = e.getX(); lastTouchY = e.getY();
+                    lastTouchMs = now;
                     invalidate();
                 }
                 break;
@@ -456,9 +505,9 @@ final class TransportButton extends View {
                 invalidate();
                 // 戻りは少し遅く、小さいオーバーシュートで液体らしく
                 animate().scaleX(1f).scaleY(1f)
-                        .setDuration(glassStyle == Glass.MODE_LIQUID ? 230 : 120)
+                        .setDuration(glassStyle == Glass.MODE_LIQUID ? 280 : 120)
                         .setInterpolator(glassStyle == Glass.MODE_LIQUID
-                                ? new android.view.animation.OvershootInterpolator(1.3f)
+                                ? new android.view.animation.OvershootInterpolator(1.15f)
                                 : new DecelerateInterpolator())
                         .start();
                 break;
@@ -491,7 +540,29 @@ final class TransportButton extends View {
         }
 
         int iconColor;
-        if (glassStyle != Glass.MODE_STANDARD) {
+        if (inCapsule && glassStyle == Glass.MODE_LIQUID) {
+            // カプセル板の上にアイコンだけ。再生はアクセントの淡い円盤＋リング
+            if (primary) {
+                paint.setStyle(Paint.Style.FILL);
+                paint.setColor(Appearance.withAlpha(accent, pressedVisual ? 0x59 : 0x38));
+                canvas.drawCircle(cx, cy, r * 0.92f, paint);
+                paint.setStyle(Paint.Style.STROKE);
+                paint.setStrokeWidth(Math.max(1f, Appearance.dp(getContext(), 1)));
+                paint.setColor(Appearance.withAlpha(accent, 0x66));
+                canvas.drawCircle(cx, cy, r * 0.92f, paint);
+                paint.setStyle(Paint.Style.FILL);
+            } else if (active) {
+                paint.setStyle(Paint.Style.FILL);
+                paint.setColor(Appearance.withAlpha(accent, 0x2E));
+                canvas.drawCircle(cx, cy, r * 0.82f, paint);
+            }
+            if (pressedVisual) {
+                paint.setStyle(Paint.Style.FILL);
+                paint.setColor(0x1FFFFFFF);
+                canvas.drawCircle(cx, cy, r * 0.88f, paint);
+            }
+            iconColor = active && !primary ? accent : Color.WHITE;
+        } else if (glassStyle != Glass.MODE_STANDARD) {
             Glass.draw(canvas, this, bounds, radius, backdrop,
                     primary || active ? accent : 0, active, pressedVisual,
                     glassStyle, pressFx, pressFy);
@@ -877,5 +948,449 @@ final class VolumeOverlayView extends View {
         }
         paint.setStyle(Paint.Style.FILL);
         paint.clearShadowLayer();
+    }
+}
+
+/**
+ * トランスポート行を1枚の浮遊ガラスカプセルとして描くレイアウト。
+ * リキッド時のみ板を描き、中のボタンはアイコンだけになる。
+ * タップ領域は子ボタンのまま変えない。
+ */
+final class LiquidCapsuleLayout extends LinearLayout {
+    private int glassStyle = Glass.MODE_STANDARD;
+    private GlassBackdrop backdrop;
+    private int accent = Color.WHITE;
+    private boolean pressed = false;
+    private float pressFx = 0.5f, pressFy = 0.5f;
+
+    LiquidCapsuleLayout(Context c) {
+        super(c);
+        setWillNotDraw(false);
+    }
+
+    void setCapsuleStyle(int glassStyle, GlassBackdrop backdrop, int accent) {
+        this.glassStyle = glassStyle;
+        this.backdrop = backdrop;
+        this.accent = accent;
+        invalidate();
+    }
+
+    boolean isCapsuleActive() { return glassStyle == Glass.MODE_LIQUID; }
+
+    @Override public boolean dispatchTouchEvent(MotionEvent e) {
+        if (isCapsuleActive()) {
+            switch (e.getActionMasked()) {
+                case MotionEvent.ACTION_DOWN:
+                    pressed = true;
+                    pressFx = getWidth() > 0 ? e.getX() / getWidth() : 0.5f;
+                    pressFy = getHeight() > 0 ? e.getY() / getHeight() : 0.5f;
+                    animate().scaleX(0.985f).scaleY(0.985f).setDuration(90)
+                            .setInterpolator(new DecelerateInterpolator(1.8f)).start();
+                    invalidate();
+                    break;
+                case MotionEvent.ACTION_MOVE:
+                    if (pressed) {
+                        pressFx = getWidth() > 0 ? e.getX() / getWidth() : 0.5f;
+                        pressFy = getHeight() > 0 ? e.getY() / getHeight() : 0.5f;
+                        invalidate();
+                    }
+                    break;
+                case MotionEvent.ACTION_UP:
+                case MotionEvent.ACTION_CANCEL:
+                    pressed = false;
+                    animate().scaleX(1f).scaleY(1f).setDuration(280)
+                            .setInterpolator(
+                                    new android.view.animation.OvershootInterpolator(1.15f))
+                            .start();
+                    invalidate();
+                    break;
+            }
+        }
+        return super.dispatchTouchEvent(e);
+    }
+
+    @Override protected void dispatchDraw(Canvas canvas) {
+        if (isCapsuleActive() && getWidth() > 0 && getHeight() > 0) {
+            float dp = getResources().getDisplayMetrics().density;
+            // 右側カメラ回避パディング分は板を伸ばさない
+            RectF b = new RectF(2f * dp, 2f * dp,
+                    getWidth() - getPaddingRight() - 2f * dp,
+                    getHeight() - 2f * dp);
+            float radius = b.height() / 2f;
+            Glass.draw(canvas, this, b, radius, backdrop, accent, false,
+                    pressed, Glass.MODE_LIQUID, pressFx, pressFy);
+        }
+        super.dispatchDraw(canvas);
+    }
+}
+
+/**
+ * 設定シート等のテキストボタン。リキッド時はガラス面を描いてから
+ * テキストを重ねる（ボタン類すべて液体ガラス風に統一するため）。
+ * selected=true のチップはアクセントで染める。
+ */
+final class LiquidTextButton extends Button {
+    private int glassStyle = Glass.MODE_STANDARD;
+    private GlassBackdrop backdrop;
+    private int accent = Color.WHITE;
+    private boolean selectedChip = false;
+    private boolean pressedVisual = false;
+    private float pressFx = 0.5f, pressFy = 0.5f;
+
+    LiquidTextButton(Context c) {
+        super(c);
+        setBackgroundColor(Color.TRANSPARENT);
+        setStateListAnimator(null);
+    }
+
+    void setLiquidStyle(int glassStyle, GlassBackdrop backdrop,
+                        int accent, boolean selectedChip) {
+        this.glassStyle = glassStyle;
+        this.backdrop = backdrop;
+        this.accent = accent;
+        this.selectedChip = selectedChip;
+        invalidate();
+    }
+
+    @Override public boolean onTouchEvent(MotionEvent e) {
+        switch (e.getActionMasked()) {
+            case MotionEvent.ACTION_DOWN:
+                pressedVisual = true;
+                if (getWidth() > 0) pressFx = e.getX() / getWidth();
+                if (getHeight() > 0) pressFy = e.getY() / getHeight();
+                animate().scaleX(0.97f).scaleY(0.97f).setDuration(90)
+                        .setInterpolator(new DecelerateInterpolator(1.8f)).start();
+                invalidate();
+                break;
+            case MotionEvent.ACTION_UP:
+            case MotionEvent.ACTION_CANCEL:
+                pressedVisual = false;
+                animate().scaleX(1f).scaleY(1f)
+                        .setDuration(glassStyle == Glass.MODE_LIQUID ? 280 : 120)
+                        .setInterpolator(glassStyle == Glass.MODE_LIQUID
+                                ? new android.view.animation.OvershootInterpolator(1.15f)
+                                : new DecelerateInterpolator())
+                        .start();
+                invalidate();
+                break;
+        }
+        return super.onTouchEvent(e);
+    }
+
+    @Override protected void onDraw(Canvas canvas) {
+        float w = getWidth(), h = getHeight();
+        if (w > 0 && h > 0 && glassStyle != Glass.MODE_STANDARD) {
+            float dp = getResources().getDisplayMetrics().density;
+            RectF b = new RectF(1.5f * dp, 1.5f * dp, w - 1.5f * dp, h - 1.5f * dp);
+            float radius = Math.min(h / 2f, 999f);
+            Glass.draw(canvas, this, b, radius, backdrop,
+                    selectedChip ? accent : 0, selectedChip, pressedVisual,
+                    glassStyle, pressFx, pressFy);
+            if (selectedChip) {
+                Paint p = new Paint(Paint.ANTI_ALIAS_FLAG);
+                p.setStyle(Paint.Style.STROKE);
+                p.setStrokeWidth(Math.max(1f, 1.4f * dp));
+                p.setColor(Appearance.withAlpha(accent, 0xD9));
+                RectF rim = new RectF(b);
+                rim.inset(1f * dp, 1f * dp);
+                canvas.drawPath(Glass.shapePath(rim, radius), p);
+            }
+        } else if (w > 0 && h > 0) {
+            Paint p = new Paint(Paint.ANTI_ALIAS_FLAG);
+            p.setStyle(Paint.Style.FILL);
+            p.setColor(selectedChip ? accent
+                    : (pressedVisual ? 0x40FFFFFF : 0x26FFFFFF));
+            RectF b = new RectF(0, 0, w, h);
+            canvas.drawPath(Glass.shapePath(b, h / 2f), p);
+        }
+        super.onDraw(canvas);
+    }
+}
+
+/**
+ * ダイナミックアイランド風の黒ピル表示（アプリ内／オーバーレイ共用）。
+ * 通常は小さく、イベントでモーフィング拡大し数秒で収束する。
+ * タップで展開/収縮、展開時は再生/一時停止・次曲の簡易操作。
+ */
+final class IslandView extends View {
+    interface Listener {
+        void onPlayPause();
+        void onNext();
+        void onOpenApp();
+    }
+
+    private final Paint paint = new Paint(Paint.ANTI_ALIAS_FLAG);
+    private Listener listener;
+    private Bitmap art;
+    private String title = "", artist = "", eventText = "";
+    private boolean playing = false;
+    private int accent = 0xFF8B9DFF;
+    private float volumeFrac = -1f; // >=0 のとき音量バー表示
+    private float morph = 0f; // 0=小型 1=展開
+    private android.animation.ValueAnimator morphAnim;
+    private float level = 0f;
+    private long downMs = 0L;
+    private float downX = 0f;
+
+    IslandView(Context c) {
+        super(c);
+        setClickable(true);
+    }
+
+    void setListener(Listener l) { listener = l; }
+
+    void setTrack(Bitmap art, String title, String artist,
+                  boolean playing, int accent) {
+        this.art = art;
+        this.title = title != null ? title : "";
+        this.artist = artist != null ? artist : "";
+        this.playing = playing;
+        this.accent = accent;
+        invalidate();
+    }
+
+    void setPlaying(boolean p) { if (playing != p) { playing = p; invalidate(); } }
+    void setLevel(float v) {
+        float nv = Math.max(0f, Math.min(1f, v));
+        if (Math.abs(nv - level) > 0.05f) { level = nv; invalidate(); }
+    }
+    boolean isExpanded() { return morph > 0.5f; }
+
+    /** イベント表示（曲変更・音量等）で拡大する。 */
+    void showEvent(String text, float volFrac) {
+        eventText = text != null ? text : "";
+        volumeFrac = volFrac;
+        animateMorph(1f);
+        invalidate();
+    }
+
+    void collapse() {
+        volumeFrac = -1f;
+        eventText = "";
+        animateMorph(0f);
+    }
+
+    void toggleExpanded() {
+        if (isExpanded()) collapse();
+        else { volumeFrac = -1f; eventText = ""; animateMorph(1f); }
+    }
+
+    private void animateMorph(float target) {
+        if (morphAnim != null) morphAnim.cancel();
+        morphAnim = android.animation.ValueAnimator.ofFloat(morph, target);
+        morphAnim.setDuration(380);
+        morphAnim.setInterpolator(
+                new android.view.animation.OvershootInterpolator(0.9f));
+        morphAnim.addUpdateListener(a -> {
+            morph = Math.max(0f, Math.min(1.08f, (float) a.getAnimatedValue()));
+            requestLayout();
+            invalidate();
+        });
+        morphAnim.start();
+    }
+
+    @Override protected void onMeasure(int wSpec, int hSpec) {
+        float dp = getResources().getDisplayMetrics().density;
+        int maxW = MeasureSpec.getSize(wSpec);
+        float smallW = Math.min(maxW, 168f * dp);
+        float bigW = Math.min(maxW, 320f * dp);
+        float w = smallW + (bigW - smallW) * Math.min(1f, morph);
+        float h = (38f + 30f * Math.min(1f, morph)) * dp;
+        setMeasuredDimension(Math.round(w), Math.round(h));
+    }
+
+    @Override public boolean onTouchEvent(MotionEvent e) {
+        switch (e.getActionMasked()) {
+            case MotionEvent.ACTION_DOWN:
+                downMs = e.getEventTime();
+                downX = e.getX();
+                return true;
+            case MotionEvent.ACTION_UP:
+                long dt = e.getEventTime() - downMs;
+                float w = getWidth(), h = getHeight();
+                if (dt > 550) {
+                    if (listener != null) listener.onOpenApp();
+                } else if (isExpanded() && e.getX() > w - 96f
+                        * getResources().getDisplayMetrics().density) {
+                    // 右側の操作ゾーン: 左半分=再生/一時停止 右半分=次曲
+                    float zoneX = e.getX() - (w - 96f
+                            * getResources().getDisplayMetrics().density);
+                    if (listener != null) {
+                        if (zoneX < 48f * getResources().getDisplayMetrics().density) {
+                            listener.onPlayPause();
+                        } else {
+                            listener.onNext();
+                        }
+                    }
+                } else {
+                    toggleExpanded();
+                }
+                performClick();
+                return true;
+        }
+        return super.onTouchEvent(e);
+    }
+
+    @Override public boolean performClick() {
+        super.performClick();
+        return true;
+    }
+
+    @Override protected void onDraw(Canvas canvas) {
+        super.onDraw(canvas);
+        float w = getWidth(), h = getHeight();
+        if (w <= 0 || h <= 0) return;
+        float dp = getResources().getDisplayMetrics().density;
+        float m = Math.min(1f, morph);
+        RectF b = new RectF(1f * dp, 1f * dp, w - 1f * dp, h - 1f * dp);
+        float radius = h / 2f;
+        // 接触影＋黒ピル＋縁ハイライト
+        paint.setStyle(Paint.Style.FILL);
+        paint.setShader(null);
+        paint.setColor(0x40000000);
+        canvas.save();
+        canvas.translate(0, 2f * dp);
+        canvas.drawPath(Glass.shapePath(b, radius), paint);
+        canvas.restore();
+        paint.setColor(0xF2050508);
+        canvas.drawPath(Glass.shapePath(b, radius), paint);
+        paint.setStyle(Paint.Style.STROKE);
+        paint.setStrokeWidth(Math.max(1f, dp));
+        paint.setShader(new LinearGradient(b.left, b.top, b.right, b.bottom,
+                new int[]{0x73FFFFFF, 0x1FFFFFFF, 0x40000000},
+                new float[]{0f, 0.5f, 1f}, Shader.TileMode.CLAMP));
+        RectF rim = new RectF(b);
+        rim.inset(0.7f * dp, 0.7f * dp);
+        canvas.drawPath(Glass.shapePath(rim, radius), paint);
+        paint.setShader(null);
+        paint.setStyle(Paint.Style.FILL);
+
+        float cy = h / 2f;
+        // ミニジャケット
+        float thumb = (26f + 14f * m) * dp;
+        float tx = 7f * dp;
+        RectF thumbRect = new RectF(tx, cy - thumb / 2f, tx + thumb, cy + thumb / 2f);
+        if (art != null && !art.isRecycled()) {
+            canvas.save();
+            Path clip = new Path();
+            clip.addRoundRect(thumbRect, 7f * dp, 7f * dp, Path.Direction.CW);
+            canvas.clipPath(clip);
+            paint.setFilterBitmap(true);
+            canvas.drawBitmap(art, null, thumbRect, paint);
+            paint.setFilterBitmap(false);
+            canvas.restore();
+        } else {
+            paint.setColor(Appearance.withAlpha(accent, 0x99));
+            canvas.drawRoundRect(thumbRect, 7f * dp, 7f * dp, paint);
+        }
+
+        float textX = tx + thumb + 9f * dp;
+        float controlsW = 96f * dp * m;
+        float textMaxW = Math.max(0, w - textX - controlsW - 12f * dp);
+        paint.setTextAlign(Paint.Align.LEFT);
+        if (volumeFrac >= 0f && m > 0.3f) {
+            // 音量イベント: バー＋％
+            paint.setColor(Color.WHITE);
+            paint.setFakeBoldText(true);
+            paint.setTextSize(13f * dp);
+            canvas.drawText("音量 " + Math.round(volumeFrac * 100f) + "%",
+                    textX, cy - 4f * dp, paint);
+            paint.setFakeBoldText(false);
+            float barW = Math.max(30f * dp, textMaxW);
+            float barY = cy + 9f * dp;
+            paint.setColor(0x40FFFFFF);
+            canvas.drawRoundRect(new RectF(textX, barY, textX + barW,
+                    barY + 5f * dp), 3f * dp, 3f * dp, paint);
+            paint.setColor(accent);
+            canvas.drawRoundRect(new RectF(textX, barY,
+                    textX + barW * volumeFrac, barY + 5f * dp),
+                    3f * dp, 3f * dp, paint);
+        } else if (m > 0.25f) {
+            String head = !eventText.isEmpty() ? eventText : title;
+            paint.setColor(Color.WHITE);
+            paint.setFakeBoldText(true);
+            paint.setTextSize(13.5f * dp);
+            canvas.drawText(ellipsize(head, paint, textMaxW),
+                    textX, cy - 1f * dp, paint);
+            paint.setFakeBoldText(false);
+            paint.setColor(0xB3FFFFFF);
+            paint.setTextSize(11.5f * dp);
+            String sub = !eventText.isEmpty() ? title : artist;
+            canvas.drawText(ellipsize(sub, paint, textMaxW),
+                    textX, cy + 15f * dp, paint);
+        } else {
+            // 小型: 曲名の一部＋ミニ波形
+            paint.setColor(Color.WHITE);
+            paint.setTextSize(12f * dp);
+            float waveW = 34f * dp;
+            canvas.drawText(ellipsize(title, paint,
+                    Math.max(0, textMaxW - waveW)), textX, cy + 4f * dp, paint);
+            drawMiniWave(canvas, w - waveW - 10f * dp, cy, waveW, dp);
+        }
+
+        // 展開時の簡易操作（再生/一時停止・次曲）
+        if (m > 0.55f) {
+            float a = (m - 0.55f) / 0.45f;
+            float btnR = 15f * dp;
+            float playCx = w - 72f * dp;
+            float nextCx = w - 30f * dp;
+            paint.setColor(Appearance.withAlpha(accent,
+                    (int) (0x59 * a)));
+            canvas.drawCircle(playCx, cy, btnR, paint);
+            paint.setColor(Appearance.withAlpha(Color.WHITE,
+                    (int) (255 * a)));
+            float s = 7f * dp;
+            Path icon = new Path();
+            if (playing) {
+                canvas.drawRect(playCx - s * 0.8f, cy - s,
+                        playCx - s * 0.25f, cy + s, paint);
+                canvas.drawRect(playCx + s * 0.25f, cy - s,
+                        playCx + s * 0.8f, cy + s, paint);
+            } else {
+                icon.moveTo(playCx - s * 0.6f, cy - s);
+                icon.lineTo(playCx + s * 0.9f, cy);
+                icon.lineTo(playCx - s * 0.6f, cy + s);
+                icon.close();
+                canvas.drawPath(icon, paint);
+            }
+            // 次曲
+            icon.reset();
+            icon.moveTo(nextCx - s * 0.9f, cy - s);
+            icon.lineTo(nextCx + s * 0.4f, cy);
+            icon.lineTo(nextCx - s * 0.9f, cy + s);
+            icon.close();
+            canvas.drawPath(icon, paint);
+            canvas.drawRect(nextCx + s * 0.55f, cy - s,
+                    nextCx + s * 0.95f, cy + s, paint);
+        }
+    }
+
+    private void drawMiniWave(Canvas canvas, float x, float cy,
+                              float width, float dp) {
+        int bars = 5;
+        float bw = 3f * dp;
+        float gap = (width - bars * bw) / (bars - 1);
+        for (int i = 0; i < bars; i++) {
+            float phase = playing
+                    ? (0.35f + 0.65f * Math.abs(
+                            (float) Math.sin(level * 6f + i * 1.3f)))
+                    : 0.18f;
+            float bh = Math.max(3f * dp, 15f * dp * phase
+                    * (0.4f + 0.6f * level));
+            paint.setColor(accent);
+            float bx = x + i * (bw + gap);
+            canvas.drawRoundRect(new RectF(bx, cy - bh / 2f, bx + bw,
+                    cy + bh / 2f), bw / 2f, bw / 2f, paint);
+        }
+    }
+
+    private String ellipsize(String text, Paint p, float maxW) {
+        if (text == null || maxW <= 0) return "";
+        if (p.measureText(text) <= maxW) return text;
+        String t = text;
+        while (t.length() > 1 && p.measureText(t + "…") > maxW) {
+            t = t.substring(0, t.length() - 1);
+        }
+        return t + "…";
     }
 }
