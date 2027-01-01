@@ -80,8 +80,12 @@ import java.util.Locale;
 public class MainActivity extends Activity {
     static final String EXTRA_AUTO_SHOW = "auto_show";
     private static volatile boolean foreground = false;
+    private static volatile boolean settingsOpen = false;
 
     static boolean isForeground() { return foreground; }
+
+    /** 設定シート表示中か（常時表示アイランドを隠す判定用）。 */
+    static boolean isSettingsOpen() { return settingsOpen; }
 
     private interface IntCallback { void run(int i); }
     private interface BoolCallback { void run(boolean b); }
@@ -95,7 +99,19 @@ public class MainActivity extends Activity {
     private LiquidCapsuleLayout transportRow;
     private LinearLayout volumeRow, seekBox, topRow;
     private IslandView island;
-    private final Runnable collapseIslandRunnable = () -> { if (island != null) island.collapse(); };
+    private boolean islandPreviewing = false;
+    private final Runnable collapseIslandRunnable = this::collapseIsland;
+
+    private void collapseIsland() {
+        if (island != null) island.collapse();
+        // 位置プレビューが終わったら、設定シート表示中は再び隠して
+        // シートを最前面へ戻す（プレビューで前に出したままにしない）
+        islandPreviewing = false;
+        if (sheet != null && sheet.getVisibility() == View.VISIBLE) {
+            if (island != null) island.setVisibility(View.GONE);
+            if (root != null) root.bringChildToFront(sheet);
+        }
+    }
     private FrameLayout artWrap;
     private TextView sourceLabel, title, artist, elapsed, total, volLabel, status, clock;
     private WaveProgressView progress;
@@ -1045,7 +1061,11 @@ public class MainActivity extends Activity {
         visualizer.setBarsVisible(vizOn && vizStyle != 1);
         visualizer.setCircular(Prefs.vizShape(this) == 1);
         if (island != null) {
+            // 設定シート表示中はアイランドを隠す（位置プレビュー中を除く）
+            boolean sheetOpen = sheet != null
+                    && sheet.getVisibility() == View.VISIBLE;
             island.setVisibility(Prefs.islandMode(this) == 0 || aodDimmed
+                    || (sheetOpen && !islandPreviewing)
                     ? View.GONE : View.VISIBLE);
         }
         int vizSource = Prefs.vizSource(this);
@@ -1654,7 +1674,15 @@ public class MainActivity extends Activity {
 
     private void toggleSheet() {
         boolean show = sheet.getVisibility() != View.VISIBLE;
+        settingsOpen = show;
         if (show) {
+            // 設定シート表示中はアイランドを隠す（重なって読みにくいため）
+            islandPreviewing = false;
+            handler.removeCallbacks(collapseIslandRunnable);
+            if (island != null) {
+                island.collapse();
+                island.setVisibility(View.GONE);
+            }
             buildSettingsContent();
             // 上部にプレビューが見える高さ（画面の約68%）
             LinearLayout panel = (LinearLayout) sheet.getChildAt(1);
@@ -1664,6 +1692,7 @@ public class MainActivity extends Activity {
                     : FrameLayout.LayoutParams.WRAP_CONTENT;
             panel.setLayoutParams(lp);
             sheet.setVisibility(View.VISIBLE);
+            if (root != null) root.bringChildToFront(sheet);
             sheet.setAlpha(0f);
             // 小さいピルから膨らむ出現モーフ
             panel.setPivotX(panel.getWidth() > 0 ? panel.getWidth() / 2f
@@ -1680,6 +1709,8 @@ public class MainActivity extends Activity {
                     .start();
         } else {
             sheet.setVisibility(View.GONE);
+            islandPreviewing = false;
+            applyAppearance(); // アイランド表示を戻す
             resetAodIdleTimer();
         }
     }
@@ -2447,6 +2478,11 @@ public class MainActivity extends Activity {
         applyEdgeToEdge();
         resumed = true;
         foreground = true;
+        settingsOpen = sheet != null
+                && sheet.getVisibility() == View.VISIBLE;
+        // カバー画面で表示できているときはdisplayIdを覚えておく
+        // （開いた状態でのShizuku起動テストに使う）
+        ShizukuHelper.rememberCoverDisplayIfCurrent(this, isCoverScreen());
         applyAppearance();
         if (Prefs.autoShow(this)) AutoShowService.start(this);
         if (sheet != null && sheet.getVisibility() == View.VISIBLE) {
@@ -2478,6 +2514,7 @@ public class MainActivity extends Activity {
         super.onPause();
         resumed = false;
         foreground = false;
+        settingsOpen = false;
         try {
             PowerManager pm = (PowerManager) getSystemService(Context.POWER_SERVICE);
             if (pm != null && pm.isInteractive() && !isChangingConfigurations()) {
@@ -2499,7 +2536,7 @@ public class MainActivity extends Activity {
             return; // 初回機種モード選択は選んでから進む
         }
         if (sheet != null && sheet.getVisibility() == View.VISIBLE) {
-            sheet.setVisibility(View.GONE);
+            toggleSheet();
             return;
         }
         super.onBackPressed();
@@ -2817,6 +2854,7 @@ public class MainActivity extends Activity {
     /** 位置調節中のプレビュー（設定シートの上に出して拡大表示）。 */
     private void previewIslandLayout() {
         if (island == null) return;
+        islandPreviewing = true;
         if (root != null) root.bringChildToFront(island);
         island.setVisibility(View.VISIBLE);
         // オフ設定でも調節中は見えるよう直接表示する
@@ -2831,6 +2869,9 @@ public class MainActivity extends Activity {
     /** アイランドにイベント表示（数秒で収束）。アプリ内アイランド有効時のみ。 */
     private void islandEvent(String text, float volFrac) {
         if (island == null || Prefs.islandMode(this) == 0 || aodDimmed) return;
+        // 設定シート表示中はイベントでも出さない（位置プレビューを除く）
+        if (sheet != null && sheet.getVisibility() == View.VISIBLE
+                && !islandPreviewing) return;
         island.setTrack(currentArt, currentTitle, currentArtist, playing,
                 displayedAccent != 0 ? displayedAccent : targetAccent());
         island.showEvent(text, volFrac);

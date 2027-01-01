@@ -9,6 +9,13 @@ import android.hardware.display.DisplayManager;
 import android.os.IBinder;
 import android.view.Display;
 
+import java.util.ArrayList;
+import java.util.LinkedHashMap;
+import java.util.List;
+import java.util.Map;
+import java.util.regex.Matcher;
+import java.util.regex.Pattern;
+
 import rikka.shizuku.Shizuku;
 
 /**
@@ -137,6 +144,13 @@ final class ShizukuHelper {
             } catch (Exception e) {
                 sb.append(" / 詳細取得エラー: ").append(e.getMessage());
             }
+        }
+        int savedId = Prefs.coverDisplayId(c);
+        sb.append("\nカバーディスプレイ: 保存済みdisplayId=")
+                .append(savedId >= 0 ? String.valueOf(savedId) : "なし");
+        String diag = Prefs.displayDiag(c);
+        if (diag != null && !diag.isEmpty()) {
+            sb.append("\nディスプレイ診断: ").append(diag);
         }
         return sb.toString();
     }
@@ -289,40 +303,281 @@ final class ShizukuHelper {
         }).start();
     }
 
-    /** カバーディスプレイらしいdisplayIdを探す（無ければ-1）。 */
-    static int findCoverDisplayId(Context c) {
+    /** 検出できたディスプレイ1件分。 */
+    private static final class DisplayInfo {
+        int id = -1;
+        String name = "";
+        int width = 0;
+        int height = 0;
+        String state = "";
+        String source = "";
+
+        String summary() {
+            StringBuilder sb = new StringBuilder();
+            sb.append("id=").append(id);
+            if (!name.isEmpty()) sb.append("「").append(name).append("」");
+            if (width > 0 && height > 0) {
+                sb.append(" ").append(width).append("x").append(height);
+            }
+            if (!state.isEmpty()) sb.append(" state=").append(state);
+            sb.append(" (").append(source).append(")");
+            return sb.toString();
+        }
+
+        boolean looksLikeCover() {
+            if (id <= 0) return false;
+            String n = name.toLowerCase();
+            if (n.contains("cover") || n.contains("sub")
+                    || n.contains("front") || name.contains("カバー")
+                    || name.contains("サブ")) {
+                return true;
+            }
+            // カバー画面はほぼ正方形〜横長の小さい画面
+            // （Flip6: 720x748、Flip4以前: 512x260）
+            return width > 0 && width <= 900 && height > 0
+                    && height <= width * 1.4f;
+        }
+    }
+
+    /** DisplayManagerから見えるディスプレイ一覧（開いた状態では
+     *  カバー画面が出てこないことがある）。 */
+    private static List<DisplayInfo> localDisplays(Context c) {
+        List<DisplayInfo> list = new ArrayList<>();
         try {
             DisplayManager dm = (DisplayManager)
                     c.getSystemService(Context.DISPLAY_SERVICE);
-            if (dm == null) return -1;
+            if (dm == null) return list;
             for (Display d : dm.getDisplays()) {
-                if (d.getDisplayId() == Display.DEFAULT_DISPLAY) continue;
+                DisplayInfo info = new DisplayInfo();
+                info.id = d.getDisplayId();
+                try { info.name = d.getName() != null ? d.getName() : ""; }
+                catch (Exception ignored) {}
                 android.graphics.Point size = new android.graphics.Point();
                 d.getRealSize(size);
-                // カバー画面はほぼ正方形の小さい画面
-                if (size.x > 0 && size.y > 0 && size.x <= 900) {
-                    return d.getDisplayId();
-                }
+                info.width = size.x;
+                info.height = size.y;
+                try {
+                    int st = d.getState();
+                    info.state = st == Display.STATE_ON ? "ON"
+                            : st == Display.STATE_OFF ? "OFF"
+                            : String.valueOf(st);
+                } catch (Exception ignored) {}
+                info.source = "アプリ";
+                list.add(info);
             }
         } catch (Exception ignored) {}
-        return -1;
+        return list;
     }
 
-    /** シェル権限でFlipMusicをカバー画面へ直接起動するテスト。 */
+    /**
+     * `dumpsys display` の出力から全ディスプレイを拾う。
+     * OFF状態のカバー画面も含まれる想定だが、形式は端末・One UIで
+     * 変わるため、複数の手がかり（Display N: 見出し、displayId、
+     * 解像度、state、名前）を堅牢にパースする。
+     */
+    private static List<DisplayInfo> parseDumpsysDisplays(String out) {
+        Map<Integer, DisplayInfo> byId = new LinkedHashMap<>();
+        if (out == null) return new ArrayList<>();
+        // 論理ディスプレイの見出し「Display 0:」で区切る
+        Pattern headPat = Pattern.compile("(?m)^\\s*Display (\\d+)\\s*:");
+        Matcher hm = headPat.matcher(out);
+        List<int[]> spans = new ArrayList<>(); // [id, start, end]
+        while (hm.find()) {
+            int id;
+            try { id = Integer.parseInt(hm.group(1)); }
+            catch (Exception e) { continue; }
+            spans.add(new int[]{id, hm.start(), out.length()});
+            if (spans.size() > 1) {
+                spans.get(spans.size() - 2)[2] = hm.start();
+            }
+        }
+        Pattern sizePat = Pattern.compile("(\\d{3,4})\\s*x\\s*(\\d{3,4})");
+        Pattern namePat = Pattern.compile(
+                "(?:DisplayInfo|DisplayDeviceInfo)\\s*\\{\\s*\"([^\"]*)\"");
+        Pattern statePat = Pattern.compile(
+                "(?i)(?:mState|state)\\s*[=:]\\s*(ON|OFF|DOZE|UNKNOWN)");
+        for (int[] span : spans) {
+            String chunk = out.substring(span[1],
+                    Math.min(span[2], span[1] + 4000));
+            DisplayInfo info = byId.get(span[0]);
+            if (info == null) {
+                info = new DisplayInfo();
+                info.id = span[0];
+                info.source = "dumpsys";
+                byId.put(span[0], info);
+            }
+            Matcher sm = sizePat.matcher(chunk);
+            if (sm.find()) {
+                try {
+                    info.width = Integer.parseInt(sm.group(1));
+                    info.height = Integer.parseInt(sm.group(2));
+                } catch (Exception ignored) {}
+            }
+            Matcher nm = namePat.matcher(chunk);
+            if (nm.find() && info.name.isEmpty()) info.name = nm.group(1);
+            Matcher stm = statePat.matcher(chunk);
+            if (stm.find() && info.state.isEmpty()) {
+                info.state = stm.group(1).toUpperCase();
+            }
+        }
+        // 見出しが無い形式向け: displayId と解像度が同じ行にある行を拾う
+        if (byId.isEmpty()) {
+            Pattern linePat = Pattern.compile(
+                    "displayId\\s*[=:]?\\s*(\\d+)[^\\n]*?(\\d{3,4})\\s*x\\s*(\\d{3,4})");
+            Matcher lm = linePat.matcher(out);
+            while (lm.find()) {
+                try {
+                    int id = Integer.parseInt(lm.group(1));
+                    if (byId.containsKey(id)) continue;
+                    DisplayInfo info = new DisplayInfo();
+                    info.id = id;
+                    info.width = Integer.parseInt(lm.group(2));
+                    info.height = Integer.parseInt(lm.group(3));
+                    info.source = "dumpsys";
+                    byId.put(id, info);
+                } catch (Exception ignored) {}
+            }
+        }
+        return new ArrayList<>(byId.values());
+    }
+
+    /** 候補からカバー画面らしいものを選ぶ（名前一致＞ON＞小さい順）。 */
+    private static DisplayInfo pickCover(List<DisplayInfo> list) {
+        DisplayInfo best = null;
+        int bestScore = -1;
+        for (DisplayInfo info : list) {
+            if (!info.looksLikeCover()) continue;
+            int score = 0;
+            String n = info.name.toLowerCase();
+            if (n.contains("cover") || info.name.contains("カバー")) score += 4;
+            if (n.contains("sub") || n.contains("front")
+                    || info.name.contains("サブ")) score += 2;
+            if ("ON".equals(info.state)) score += 2;
+            if (info.width > 0 && info.width <= 900) score += 1;
+            if (score > bestScore) {
+                bestScore = score;
+                best = info;
+            }
+        }
+        return best;
+    }
+
+    private static String summarize(List<DisplayInfo> list) {
+        if (list.isEmpty()) return "検出なし";
+        StringBuilder sb = new StringBuilder();
+        for (DisplayInfo info : list) {
+            if (sb.length() > 0) sb.append(" / ");
+            sb.append(info.summary());
+        }
+        return sb.toString();
+    }
+
+    private static String trimForDisplay(String s, int max) {
+        if (s == null) return "";
+        String t = s.trim();
+        return t.length() > max ? t.substring(0, max) + "…" : t;
+    }
+
+    /**
+     * カバー画面で起動しているらしいとき、そのdisplayIdを覚える。
+     * 閉じた状態で一度検出できれば、開いた状態でも起動を試せる。
+     */
+    static void rememberCoverDisplayIfCurrent(Context c, boolean coverShape) {
+        if (!coverShape) return;
+        try {
+            Display d = null;
+            if (android.os.Build.VERSION.SDK_INT >= 30) {
+                d = c.getDisplay();
+            }
+            if (d == null) {
+                DisplayManager dm = (DisplayManager)
+                        c.getSystemService(Context.DISPLAY_SERVICE);
+                if (dm != null) d = dm.getDisplay(Display.DEFAULT_DISPLAY);
+            }
+            if (d != null && d.getDisplayId() > 0) {
+                Prefs.setCoverDisplayId(c, d.getDisplayId());
+            }
+        } catch (Exception ignored) {}
+    }
+
+    /**
+     * シェル権限でFlipMusicをカバー画面へ直接起動するテスト。
+     * 開いた状態ではDisplayManagerにカバー画面が出ないことがあるため、
+     * `dumpsys display`（OFF含む全列挙）でも探し、一度検出できたら
+     * displayIdを保存して次回以降もそのIDへ起動を試す。
+     */
     static void launchOnCoverDisplay(Context c, Callback cb) {
-        int displayId = findCoverDisplayId(c);
-        if (displayId < 0) {
-            cb.onResult("カバーディスプレイが見つかりませんでした"
-                    + "（閉じた状態で試してみてください）");
+        List<DisplayInfo> local = localDisplays(c);
+        DisplayInfo localCover = pickCover(local);
+        if (!isGranted(c)) {
+            String diag = "アプリから見える: " + summarize(local);
+            Prefs.setDisplayDiag(c, diag);
+            cb.onResult("Shizukuが未許可のため実行できません。" + diag);
             return;
         }
-        String cmd = "am start --display " + displayId
-                + " -n jp.flipmusicjp.app/.MainActivity";
-        exec(c, cmd, result -> cb.onResult(
-                result.contains("[exit 0]")
-                        ? "カバー画面（display " + displayId + "）へ起動を送りました。"
-                                + "表示されたか確認してみてください"
-                        : "起動に失敗しました: " + result));
+        // 固定コマンド。関係しそうな行だけに絞って出力量を抑える
+        String dumpCmd = "dumpsys display | grep -E "
+                + "'^ *Display [0-9]+:|DisplayInfo|DisplayDeviceInfo"
+                + "|displayId|mDisplayId|mState|state=' | head -n 300";
+        exec(c, dumpCmd, dumpResult -> {
+            List<DisplayInfo> merged = new ArrayList<>(local);
+            Map<Integer, DisplayInfo> byId = new LinkedHashMap<>();
+            for (DisplayInfo info : merged) byId.put(info.id, info);
+            for (DisplayInfo info : parseDumpsysDisplays(dumpResult)) {
+                DisplayInfo existing = byId.get(info.id);
+                if (existing == null) {
+                    merged.add(info);
+                    byId.put(info.id, info);
+                } else {
+                    // dumpsys側の情報で不足分を補う
+                    if (existing.name.isEmpty()) existing.name = info.name;
+                    if (existing.width <= 0) {
+                        existing.width = info.width;
+                        existing.height = info.height;
+                    }
+                    if (existing.state.isEmpty()) existing.state = info.state;
+                    existing.source = "アプリ+dumpsys";
+                }
+            }
+            DisplayInfo cover = pickCover(merged);
+            int savedId = Prefs.coverDisplayId(c);
+            String diag = "検出: " + summarize(merged)
+                    + " / 保存済みid=" + (savedId >= 0 ? savedId : "なし");
+            int targetId;
+            String how;
+            if (cover != null) {
+                targetId = cover.id;
+                how = "検出できたカバー画面";
+                Prefs.setCoverDisplayId(c, targetId);
+            } else if (localCover != null) {
+                targetId = localCover.id;
+                how = "検出できたカバー画面";
+                Prefs.setCoverDisplayId(c, targetId);
+            } else if (savedId > 0) {
+                targetId = savedId;
+                how = "保存済みのdisplayId";
+            } else {
+                Prefs.setDisplayDiag(c, diag);
+                cb.onResult("カバーディスプレイが見つかりませんでした。"
+                        + diag
+                        + "。一度閉じた状態でFlipMusicを表示してから、"
+                        + "もう一度試してみてください");
+                return;
+            }
+            String cmd = "am start --display " + targetId
+                    + " -n jp.flipmusicjp.app/.MainActivity";
+            exec(c, cmd, result -> {
+                String resultShort = trimForDisplay(result, 300);
+                Prefs.setDisplayDiag(c, diag
+                        + " / 起動先id=" + targetId + "（" + how + "）"
+                        + " / 起動結果: " + resultShort);
+                cb.onResult((result.contains("[exit 0]")
+                        ? "カバー画面（display " + targetId + "）へ起動を送りました。"
+                                + "閉じたときに表示されるか確認してみてください。"
+                        : "起動コマンドがエラーを返しました。")
+                        + diag + " / 起動結果: " + resultShort);
+            });
+        });
     }
 
     /**

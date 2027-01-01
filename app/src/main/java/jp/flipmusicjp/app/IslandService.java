@@ -284,7 +284,8 @@ public class IslandService extends Service {
     }
 
     private void showEvent(String text, float volFrac) {
-        if (island == null || MainActivity.isForeground()) return;
+        if (island == null || MainActivity.isForeground()
+                || MainActivity.isSettingsOpen()) return;
         updateVisibility();
         island.showEvent(text, volFrac);
         handler.removeCallbacks(collapseRunnable);
@@ -299,6 +300,7 @@ public class IslandService extends Service {
             if (pm != null) screenOn = pm.isInteractive();
         } catch (Exception ignored) {}
         setIslandVisible(screenOn && !MainActivity.isForeground()
+                && !MainActivity.isSettingsOpen()
                 && Prefs.islandMode(this) == 2);
     }
 

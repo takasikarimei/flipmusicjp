@@ -279,6 +279,27 @@ final class Prefs {
     static int sleepFadeOrigVol(Context c) { return getInt(c, "sleep_fade_orig_vol", -1); }
     static void setSleepFadeOrigVol(Context c, int v) { putInt(c, "sleep_fade_orig_vol", v); }
 
+    // ---- Shizukuカバーディスプレイ検出 ----
+    /** 一度検出できたカバーディスプレイのdisplayId（-1=未検出）。 */
+    static int coverDisplayId(Context c) {
+        return getInt(c, "cover_display_id", -1);
+    }
+
+    static void setCoverDisplayId(Context c, int v) {
+        putInt(c, "cover_display_id", v);
+    }
+
+    /** 最後のディスプレイ検出診断（設定表示用、無ければ空文字）。 */
+    static String displayDiag(Context c) {
+        return sp(c).getString("display_diag", "");
+    }
+
+    static void setDisplayDiag(Context c, String v) {
+        String s = v != null ? v : "";
+        if (s.length() > 800) s = s.substring(0, 800);
+        sp(c).edit().putString("display_diag", s).apply();
+    }
+
     // ---- アプリ内アップデート ----
     /** 最後に自動で更新確認した時刻（ms）。 */
     static long lastUpdateCheck(Context c) {
