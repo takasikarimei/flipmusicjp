@@ -1,0 +1,299 @@
+package jp.flipmusicjp.app;
+
+import android.content.BroadcastReceiver;
+import android.content.Context;
+import android.content.Intent;
+import android.content.IntentFilter;
+import android.graphics.PixelFormat;
+import android.media.AudioManager;
+import android.media.session.MediaController;
+import android.media.session.MediaSessionManager;
+import android.os.Build;
+import android.os.Handler;
+import android.os.Looper;
+import android.os.PowerManager;
+import android.view.Gravity;
+import android.view.WindowManager;
+
+import java.util.List;
+
+/**
+ * ダイナミックアイランド風ピルのオーバーレイ表示ロジック（v5.2.5で共通化）。
+ *
+ * 通常はIslandServiceがTYPE_APPLICATION_OVERLAYで表示する。
+ * 「ステータスバーより上に表示」がONのときは
+ * IslandAccessibilityServiceがTYPE_ACCESSIBILITY_OVERLAYで表示し、
+ * ステータスバー／メディアチップより上のレイヤーに描画する。
+ * FlipMusicが前面のときはアプリ内アイランドと二重表示しないよう隠す。
+ * 画面OFF中は隠し、アニメーションはイベント時のみ（電池配慮）。
+ */
+final class IslandController {
+    private final Context context;
+    private final int windowType;
+    private final Handler handler = new Handler(Looper.getMainLooper());
+    private WindowManager wm;
+    private IslandView island;
+    private WindowManager.LayoutParams islandLp;
+    private boolean islandAdded = false;
+    private boolean receiverRegistered = false;
+    private boolean destroyed = false;
+    private MediaController watched;
+    private String lastTitle = "";
+    private boolean lastPlaying = false;
+    private final Runnable collapseRunnable = () -> {
+        if (island != null) island.collapse();
+    };
+    private final Runnable visibilityCheck = new Runnable() {
+        @Override public void run() {
+            if (destroyed) return;
+            applyIslandLayout();
+            updateVisibility();
+            handler.postDelayed(this, 1500);
+        }
+    };
+
+    private final MediaController.Callback mediaCb = new MediaController.Callback() {
+        @Override public void onMetadataChanged(android.media.MediaMetadata m) {
+            refresh(true);
+        }
+
+        @Override public void onPlaybackStateChanged(
+                android.media.session.PlaybackState s) {
+            refresh(false);
+        }
+
+        @Override public void onSessionDestroyed() { watch(); }
+    };
+
+    private final MediaSessionManager.OnActiveSessionsChangedListener sessionsListener =
+            list -> watch();
+
+    private final BroadcastReceiver receiver = new BroadcastReceiver() {
+        @Override public void onReceive(Context context, Intent intent) {
+            if (intent == null) return;
+            String action = intent.getAction();
+            if (Intent.ACTION_SCREEN_OFF.equals(action)) {
+                setIslandVisible(false);
+            } else if (Intent.ACTION_SCREEN_ON.equals(action)) {
+                updateVisibility();
+                refresh(false);
+            } else if ("android.media.VOLUME_CHANGED_ACTION".equals(action)) {
+                showVolumeEvent();
+            } else if (Intent.ACTION_POWER_CONNECTED.equals(action)) {
+                showEvent("充電開始", -1f);
+            }
+        }
+    };
+
+    IslandController(Context context, int windowType) {
+        this.context = context;
+        this.windowType = windowType;
+    }
+
+    void start() {
+        wm = (WindowManager) context.getSystemService(Context.WINDOW_SERVICE);
+        island = new IslandView(context);
+        island.setListener(new IslandView.Listener() {
+            @Override public void onPlayPause() {
+                MediaSessions.control(context, 1);
+            }
+
+            @Override public void onNext() {
+                MediaSessions.control(context, 2);
+            }
+
+            @Override public void onOpenApp() {
+                Intent i = new Intent(context, MainActivity.class);
+                i.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK
+                        | Intent.FLAG_ACTIVITY_SINGLE_TOP);
+                try { context.startActivity(i); } catch (Exception ignored) {}
+            }
+        });
+        islandLp = new WindowManager.LayoutParams(
+                WindowManager.LayoutParams.WRAP_CONTENT,
+                WindowManager.LayoutParams.WRAP_CONTENT,
+                windowType,
+                WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE
+                        | WindowManager.LayoutParams.FLAG_LAYOUT_IN_SCREEN
+                        // ステータスバー／インカメ領域まで上げられるように
+                        | WindowManager.LayoutParams.FLAG_LAYOUT_NO_LIMITS,
+                PixelFormat.TRANSLUCENT);
+        if (Build.VERSION.SDK_INT >= 28) {
+            islandLp.layoutInDisplayCutoutMode =
+                    WindowManager.LayoutParams
+                            .LAYOUT_IN_DISPLAY_CUTOUT_MODE_ALWAYS;
+        }
+        islandLp.gravity = Gravity.TOP | Gravity.CENTER_HORIZONTAL;
+        applyIslandLayout();
+
+        IntentFilter filter = new IntentFilter();
+        filter.addAction(Intent.ACTION_SCREEN_OFF);
+        filter.addAction(Intent.ACTION_SCREEN_ON);
+        filter.addAction(Intent.ACTION_POWER_CONNECTED);
+        filter.addAction("android.media.VOLUME_CHANGED_ACTION");
+        try {
+            context.registerReceiver(receiver, filter);
+            receiverRegistered = true;
+        } catch (Exception ignored) {}
+
+        try {
+            MediaSessionManager msm = (MediaSessionManager)
+                    context.getSystemService(Context.MEDIA_SESSION_SERVICE);
+            if (msm != null) {
+                msm.addOnActiveSessionsChangedListener(sessionsListener,
+                        MediaSessions.listenerComponent(context), handler);
+            }
+        } catch (Exception ignored) {}
+        watch();
+        handler.post(visibilityCheck);
+    }
+
+    void refreshNow() {
+        applyIslandLayout();
+        refresh(false);
+        updateVisibility();
+    }
+
+    /**
+     * 保存済みの位置・サイズをオーバーレイへ反映する。
+     * 画面判定はアプリ内と同じヒューリスティック
+     * （ほぼ正方形の小さい画面＝カバー画面）。
+     */
+    private void applyIslandLayout() {
+        if (island == null || islandLp == null) return;
+        android.util.DisplayMetrics dm =
+                context.getResources().getDisplayMetrics();
+        boolean cover = dm.widthPixels > 0 && dm.widthPixels <= 900
+                && dm.heightPixels <= dm.widthPixels * 1.35f;
+        float density = dm.density;
+        island.setUiScale(Prefs.islandScalePct(context, cover) / 100f);
+        island.setCameraPill(!cover && Prefs.islandCameraPill(context));
+        islandLp.x = Math.round(Prefs.islandOffsetX(context, cover) * density);
+        islandLp.y = Math.round(
+                (8 + Prefs.islandOffsetY(context, cover)) * density);
+        if (islandAdded && wm != null) {
+            try { wm.updateViewLayout(island, islandLp); }
+            catch (Exception ignored) {}
+        }
+    }
+
+    void destroy() {
+        destroyed = true;
+        handler.removeCallbacksAndMessages(null);
+        setIslandVisible(false);
+        if (receiverRegistered) {
+            try { context.unregisterReceiver(receiver); }
+            catch (Exception ignored) {}
+            receiverRegistered = false;
+        }
+        try {
+            MediaSessionManager msm = (MediaSessionManager)
+                    context.getSystemService(Context.MEDIA_SESSION_SERVICE);
+            if (msm != null) {
+                msm.removeOnActiveSessionsChangedListener(sessionsListener);
+            }
+        } catch (Exception ignored) {}
+        if (watched != null) {
+            try { watched.unregisterCallback(mediaCb); }
+            catch (Exception ignored) {}
+            watched = null;
+        }
+    }
+
+    private void watch() {
+        MediaController mc = MediaSessions.pick(context);
+        if (mc == watched) {
+            refresh(false);
+            return;
+        }
+        if (watched != null) {
+            try { watched.unregisterCallback(mediaCb); }
+            catch (Exception ignored) {}
+        }
+        watched = mc;
+        if (watched != null) {
+            try { watched.registerCallback(mediaCb, handler); }
+            catch (Exception ignored) {}
+        }
+        refresh(false);
+    }
+
+    private void refresh(boolean metadataChanged) {
+        MediaController mc = watched != null
+                ? watched : MediaSessions.pick(context);
+        String title = MediaSessions.titleOf(mc);
+        String artist = MediaSessions.artistOf(mc);
+        boolean playing = MediaSessions.isPlaying(mc);
+        int accent = Appearance.accent(context);
+        if (island != null) {
+            island.setTrack(MediaSessions.artOf(mc),
+                    title != null ? title : "",
+                    artist != null ? artist : "", playing, accent);
+        }
+        boolean titleChanged = title != null && !title.equals(lastTitle)
+                && !lastTitle.isEmpty();
+        if (metadataChanged && titleChanged) {
+            showEvent("", -1f);
+        } else if (playing != lastPlaying && title != null && !title.isEmpty()) {
+            showEvent(playing ? "再生中" : "一時停止", -1f);
+        }
+        if (title != null) lastTitle = title;
+        lastPlaying = playing;
+        updateVisibility();
+    }
+
+    private void showVolumeEvent() {
+        try {
+            AudioManager am = (AudioManager)
+                    context.getSystemService(Context.AUDIO_SERVICE);
+            if (am == null) return;
+            int cur = am.getStreamVolume(AudioManager.STREAM_MUSIC);
+            int max = am.getStreamMaxVolume(AudioManager.STREAM_MUSIC);
+            float f = max <= 0 ? 0f : (float) cur / (float) max;
+            showEvent("", f);
+        } catch (Exception ignored) {}
+    }
+
+    private void showEvent(String text, float volFrac) {
+        if (island == null || MainActivity.isForeground()
+                || MainActivity.isSettingsOpen()) return;
+        updateVisibility();
+        island.showEvent(text, volFrac);
+        handler.removeCallbacks(collapseRunnable);
+        handler.postDelayed(collapseRunnable, 3200);
+    }
+
+    /**
+     * 前面がFlipMusic／画面OFFのときは隠す（二重表示・電池配慮）。
+     * ユーザー補助側が表示を担当しているときは通常オーバーレイ側を隠す。
+     */
+    private void updateVisibility() {
+        boolean screenOn = true;
+        try {
+            PowerManager pm = (PowerManager)
+                    context.getSystemService(Context.POWER_SERVICE);
+            if (pm != null) screenOn = pm.isInteractive();
+        } catch (Exception ignored) {}
+        boolean a11yHandles = windowType
+                != WindowManager.LayoutParams.TYPE_ACCESSIBILITY_OVERLAY
+                && Prefs.islandAboveStatusBar(context)
+                && IslandAccessibilityService.isConnected();
+        setIslandVisible(screenOn && !MainActivity.isForeground()
+                && !MainActivity.isSettingsOpen()
+                && Prefs.islandMode(context) == 2
+                && !a11yHandles);
+    }
+
+    private void setIslandVisible(boolean visible) {
+        if (wm == null || island == null) return;
+        try {
+            if (visible && !islandAdded) {
+                wm.addView(island, islandLp);
+                islandAdded = true;
+            } else if (!visible && islandAdded) {
+                wm.removeView(island);
+                islandAdded = false;
+            }
+        } catch (Exception ignored) {}
+    }
+}

@@ -2296,6 +2296,61 @@ public class MainActivity extends Activity {
                 11, 0xA6FFFFFF, false);
         islandNote.setGravity(Gravity.LEFT);
         sheetContent.addView(islandNote);
+        // ステータスバーのメディアチップ（Now Bar）とアイランドの重なり対策
+        addToggle(sheetContent, "ステータスバーのメディア表示を隠す（Shizuku）",
+                Prefs.hideStatusMedia(this), c -> {
+                    Prefs.setHideStatusMedia(this, c);
+                    if (ShizukuHelper.isGranted(this)) {
+                        ShizukuHelper.setStatusMediaChipHidden(this, c,
+                                msg -> runOnUiThread(() -> toast(msg)));
+                    } else {
+                        toast("Shizukuの許可が必要です");
+                        ShizukuHelper.requestPermission(this, msg -> {
+                            if (ShizukuHelper.isGranted(this)) {
+                                ShizukuHelper.setStatusMediaChipHidden(
+                                        this, c,
+                                        m2 -> runOnUiThread(() -> toast(m2)));
+                            } else {
+                                runOnUiThread(() -> toast(msg));
+                            }
+                        });
+                    }
+                });
+        addToggle(sheetContent, "ステータスバーより上に表示（ユーザー補助）",
+                Prefs.islandAboveStatusBar(this), c -> {
+                    Prefs.setIslandAboveStatusBar(this, c);
+                    if (c && !IslandAccessibilityService.isConnected()) {
+                        if (ShizukuHelper.isGranted(this)) {
+                            ShizukuHelper.enableIslandAccessibility(this,
+                                    msg -> runOnUiThread(() -> toast(msg)));
+                        } else {
+                            toast("ユーザー補助で「FlipMusic JP "
+                                    + "アイランド表示」を有効化してください");
+                            try {
+                                startActivity(new Intent(
+                                        Settings.ACTION_ACCESSIBILITY_SETTINGS));
+                            } catch (Exception ignored) {}
+                        }
+                    } else {
+                        toast(c ? "ステータスバーより上に表示します"
+                                : "通常のオーバーレイ表示に戻しました");
+                    }
+                });
+        TextView overlapNote = tv("アイランドがステータスバーのメディア表示"
+                + "（Now Barチップ）と重なる場合の対策です。"
+                + "「メディア表示を隠す」はShizuku許可済みのとき、"
+                + "ステータスバーのチップだけを消します（ロック画面／AODの"
+                + "Now Barは残りますが、通知シェード内のメディアプレイヤーも"
+                + "消える場合があります。反映に再起動が必要な場合があります）。"
+                + "「ステータスバーより上に表示」はユーザー補助サービスで"
+                + "アイランドをステータスバーより上のレイヤーに描きます"
+                + "（画面内容は読み取りません。Shizuku許可済みなら自動で"
+                + "有効化し、無ければユーザー補助設定を開きます）。"
+                + "どちらも常時表示アイランド向けで、効き方は端末・One UIで"
+                + "変わる場合があります（実機未確認）。",
+                11, 0xA6FFFFFF, false);
+        overlapNote.setGravity(Gravity.LEFT);
+        sheetContent.addView(overlapNote);
         // アイランド位置・サイズ調節（今の画面用に保存。動かすとプレビュー）
         boolean coverScreen = isCoverScreen();
         TextView islandPosLabel = tv("アイランドの位置・サイズ（"

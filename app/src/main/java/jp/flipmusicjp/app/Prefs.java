@@ -285,6 +285,40 @@ final class Prefs {
         putBool(c, "island_camera_pill_main", v);
     }
 
+    /**
+     * ステータスバーのメディアチップ（Now Bar）を隠す（v5.2.5、Shizuku）。
+     * icon_blacklistへongoing_activityを追加する方式。OFFで元の値へ戻すため、
+     * 変更前の値を保存しておく（未保存はnull）。
+     */
+    static boolean hideStatusMedia(Context c) {
+        return getBool(c, "hide_status_media", false);
+    }
+    static void setHideStatusMedia(Context c, boolean v) {
+        putBool(c, "hide_status_media", v);
+    }
+    static String iconBlacklistPrev(Context c) {
+        return sp(c).getString("icon_blacklist_prev", null);
+    }
+    static void setIconBlacklistPrev(Context c, String v) {
+        if (v == null) {
+            sp(c).edit().remove("icon_blacklist_prev").apply();
+        } else {
+            sp(c).edit().putString("icon_blacklist_prev", v).apply();
+        }
+    }
+
+    /**
+     * アイランドをステータスバーより上に表示（v5.2.5、ユーザー補助）。
+     * TYPE_ACCESSIBILITY_OVERLAYはステータスバーより上のレイヤーのため、
+     * メディアチップやステータスアイコンに隠れない。
+     */
+    static boolean islandAboveStatusBar(Context c) {
+        return getBool(c, "island_above_status_bar", false);
+    }
+    static void setIslandAboveStatusBar(Context c, boolean v) {
+        putBool(c, "island_above_status_bar", v);
+    }
+
     /** シェイクで次の曲（既定OFF。誤爆防止のため明示ONのみ）。 */
     static boolean shakeNext(Context c) { return getBool(c, "shake_next", false); }
     static void setShakeNext(Context c, boolean v) { putBool(c, "shake_next", v); }

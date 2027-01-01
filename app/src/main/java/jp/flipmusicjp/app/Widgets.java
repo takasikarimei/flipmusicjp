@@ -1230,7 +1230,10 @@ final class IslandView extends View {
         // インカメ位置では通常時をカメラを覆う程度の小さいピルにし、
         // イベント時だけ大きくモーフィング拡大する
         float smallW = Math.min(maxW, (cameraPill ? 118f : 168f) * dp);
-        float bigW = Math.min(maxW, 320f * dp);
+        // 展開時もステータスアイコン（右）と時刻（左）に重なりにくい幅へ
+        // 制限する（v5.2.5。インカメ位置では特に狭める）
+        float bigW = Math.min(maxW,
+                Math.min(cameraPill ? 264f : 320f, maxW / dp * 0.80f) * dp);
         float w = smallW + (bigW - smallW) * Math.min(1f, morph);
         float smallH = cameraPill ? 32f : 38f;
         float h = (smallH + (68f - smallH) * Math.min(1f, morph)) * dp;

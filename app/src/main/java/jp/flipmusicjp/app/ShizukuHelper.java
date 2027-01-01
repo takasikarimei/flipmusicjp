@@ -600,6 +600,125 @@ final class ShizukuHelper {
                 "権限付与を実行しました: " + result));
     }
 
+    /** exec結果の先頭行（[exit N]行を除く）を取り出す。 */
+    private static String firstLine(String result) {
+        if (result == null) return "";
+        for (String line : result.split("\n")) {
+            String t = line.trim();
+            if (!t.isEmpty() && !t.startsWith("[exit")) return t;
+        }
+        return "";
+    }
+
+    /** icon_blacklistの値として安全なトークン列か（英小文字・数字・_・,のみ）。 */
+    private static boolean isSafeIconList(String v) {
+        return v != null && v.matches("[a-z0-9_,]*");
+    }
+
+    /**
+     * ステータスバーのメディアチップ（Now Bar）を隠す／戻す（v5.2.5）。
+     *
+     * One UIでは `settings put secure icon_blacklist` に
+     * `ongoing_activity` を加えると、ステータスバーのメディアチップだけが
+     * 消え、ロック画面／AODのNow Barは残ると報告されている
+     * （通知シェード内のメディアプレイヤーも消える場合がある）。
+     * 既存のリストは保持してマージし、OFFでは変更前の値へ正確に戻す。
+     * 反映に端末再起動やSystem UI再起動が必要な場合がある。
+     */
+    static void setStatusMediaChipHidden(Context c, boolean hide, Callback cb) {
+        exec(c, "settings get secure icon_blacklist", getResult -> {
+            String current = firstLine(getResult);
+            if ("null".equals(current)) current = "";
+            if (!isSafeIconList(current)) {
+                cb.onResult("現在のicon_blacklistを読み取れませんでした: "
+                        + trimForDisplay(getResult, 200));
+                return;
+            }
+            List<String> tokens = new ArrayList<>();
+            for (String t : current.split(",")) {
+                if (!t.isEmpty()) tokens.add(t);
+            }
+            String command;
+            if (hide) {
+                if (Prefs.iconBlacklistPrev(c) == null) {
+                    Prefs.setIconBlacklistPrev(c, current);
+                }
+                if (!tokens.contains("ongoing_activity")) {
+                    tokens.add("ongoing_activity");
+                }
+                command = "settings put secure icon_blacklist "
+                        + String.join(",", tokens);
+            } else {
+                String prev = Prefs.iconBlacklistPrev(c);
+                if (prev != null && isSafeIconList(prev)) {
+                    command = prev.isEmpty()
+                            ? "settings delete secure icon_blacklist"
+                            : "settings put secure icon_blacklist " + prev;
+                } else {
+                    tokens.remove("ongoing_activity");
+                    command = tokens.isEmpty()
+                            ? "settings delete secure icon_blacklist"
+                            : "settings put secure icon_blacklist "
+                                    + String.join(",", tokens);
+                }
+            }
+            exec(c, command
+                    + "; settings get secure icon_blacklist", result -> {
+                String after = firstLine(result);
+                boolean ok = hide
+                        ? after.contains("ongoing_activity")
+                        : !after.contains("ongoing_activity");
+                if (!hide && ok) Prefs.setIconBlacklistPrev(c, null);
+                cb.onResult((hide
+                        ? "ステータスバーのメディア表示を隠しました。"
+                                + "反映されない場合は端末を再起動してみてください。"
+                                + "通知シェード内のメディアプレイヤーも"
+                                + "消える場合があります"
+                        : "ステータスバーのメディア表示を元に戻しました。"
+                                + "反映されない場合は端末を再起動してみてください")
+                        + "（icon_blacklist=" + after + "）"
+                        + (ok ? "" : " ※設定値が想定と違います: "
+                                + trimForDisplay(result, 200)));
+            });
+        });
+    }
+
+    /**
+     * アイランド用ユーザー補助サービスをシェル権限で有効化する（v5.2.5）。
+     * 既存の有効化済みサービス一覧は保持してマージする。
+     * ユーザー補助は画面内容を読まず、アイランド描画だけに使う。
+     */
+    static void enableIslandAccessibility(Context c, Callback cb) {
+        String component = "jp.flipmusicjp.app/"
+                + "jp.flipmusicjp.app.IslandAccessibilityService";
+        exec(c, "settings get secure enabled_accessibility_services",
+                getResult -> {
+            String current = firstLine(getResult);
+            if ("null".equals(current)) current = "";
+            // コンポーネント名として安全な文字だけ許可（注入防止）
+            if (!current.matches("[A-Za-z0-9_./:]*")) {
+                cb.onResult("現在のユーザー補助設定を読み取れませんでした。"
+                        + "設定 → ユーザー補助から手動で有効化してください");
+                return;
+            }
+            List<String> services = new ArrayList<>();
+            for (String s : current.split(":")) {
+                if (!s.isEmpty()) services.add(s);
+            }
+            if (!services.contains(component)) services.add(component);
+            String command = "settings put secure "
+                    + "enabled_accessibility_services "
+                    + String.join(":", services)
+                    + "; settings put secure accessibility_enabled 1";
+            exec(c, command, result -> cb.onResult(
+                    result.contains("[exit 0]")
+                            ? "ユーザー補助サービスを有効化しました"
+                            : "有効化に失敗しました。設定 → ユーザー補助から"
+                                    + "手動で有効化してください: "
+                                    + trimForDisplay(result, 200)));
+        });
+    }
+
     /**
      * Shizuku常時オン補助の有効化（v5.2.4）。
      * システム側のAOD/ambient表示設定を有効化し、自アプリへ
