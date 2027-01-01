@@ -78,12 +78,24 @@ for fname, name, accent, top, bottom, secondary in THEMES:
     glass_pill(d, [W - pad - 104, 16, W - pad, 74], 29)
     d.text((W - pad - 52, 45), "設定", font=font(27), fill=(255,255,255), anchor="mm")
     # 曲名・アーティスト
-    d.text((W/2, 448), "夜明けのメロディ", font=font(48, True),
+    d.text((W/2, 424), "夜明けのメロディ", font=font(48, True),
            fill=(255,255,255), anchor="mm")
-    d.text((W/2, 496), "サンプル・アーティスト", font=font(28),
+    d.text((W/2, 470), "サンプル・アーティスト", font=font(28),
            fill=(255,255,255,220), anchor="mm")
+    # オーディオビジュアライザー（周波数バー、イメージ）
+    vy2 = 516
+    rnd2 = random.Random(7)
+    for i in range(28):
+        f = i / 27
+        bh = max(6, (0.25 + 0.75 * abs(math.sin(i * 1.7)) * rnd2.uniform(0.4, 1.0))
+                 * (1 - f * 0.45) * 44)
+        cx = (pad + 8) + (W - 2 * pad - 16) * (i + 0.5) / 28
+        d.rounded_rectangle([cx - 4, vy2 - bh, cx + 4, vy2], 4,
+                            fill=accent + (225,))
+    d.rounded_rectangle([pad + 8, vy2 - 1, W - pad - 8, vy2 + 1], 1,
+                        fill=(255, 255, 255, 46))
     # 進行バー（ウェーブ: 縦棒の波形＋光るつまみ）
-    sy = 526
+    sy = 548
     x0, x1 = pad + 8, W - pad - 8
     px = x0 + (x1 - x0) * 0.42
     rnd = random.Random(42)
@@ -102,13 +114,17 @@ for fname, name, accent, top, bottom, secondary in THEMES:
     d.ellipse([px-20, sy-20, px+20, sy+20], fill=accent+(110,))
     d.ellipse([px-13, sy-13, px+13, sy+13], fill=accent)
     d.ellipse([px-5, sy-5, px+5, sy+5], fill=(255,255,255))
-    d.text((x0, sy+34), "1:23", font=font(23), fill=(255,255,255,190))
-    d.text((x1, sy+34), "3:45", font=font(23), fill=(255,255,255,190), anchor="ra")
+    d.text((x0, sy+30), "1:23", font=font(23), fill=(255,255,255,190))
+    d.text((x1, sy+30), "3:45", font=font(23), fill=(255,255,255,190), anchor="ra")
     # コントロール5つ: シャッフル 前へ 再生 次へ ＋
     cy = 632
     usable = W - pad - cam
     centers = [pad + usable*f for f in (0.10, 0.30, 0.52, 0.74, 0.92)]
     radii = [40, 50, 64, 50, 40]
+    # 再生ボタンのグロー（ビジュアライザー連動、イメージ）
+    pcx = centers[2]
+    for gr, ga in [(118, 36), (96, 52), (78, 70)]:
+        d.ellipse([pcx-gr, cy-gr, pcx+gr, cy+gr], fill=accent+(ga,))
     for i, (cx, r) in enumerate(zip(centers, radii)):
         if i == 2:
             glass_circle(d, cx, cy, r, accent=accent)

@@ -209,6 +209,16 @@ final class TransportButton extends View {
     private boolean glass = false;
     private GlassBackdrop backdrop;
     private boolean pressedVisual = false;
+    private float glowLevel = 0f; // ビジュアライザー連動のグロー強さ 0..1
+
+    /** 再生ボタン背後の淡いグロー（ビジュアライザーの全体レベル）。 */
+    void setGlowLevel(float v) {
+        float nv = Math.max(0f, Math.min(1f, v));
+        if (Math.abs(nv - glowLevel) > 0.02f) {
+            glowLevel = nv;
+            invalidate();
+        }
+    }
 
     void setActive(boolean active) {
         if (this.active != active) { this.active = active; invalidate(); }
@@ -274,6 +284,20 @@ final class TransportButton extends View {
         float r = size / 2f - pad;
         RectF bounds = new RectF(cx - r, cy - r, cx + r, cy + r);
         float radius = shape == 0 ? r : r * 0.42f;
+
+        // ビジュアライザー連動グロー（再生ボタンの背後、淡く）
+        if (primary && glowLevel > 0.01f) {
+            float gr = r * (1.25f + 0.55f * glowLevel);
+            int a = (int) (28 + 95 * glowLevel);
+            paint.setStyle(Paint.Style.FILL);
+            paint.setShader(new RadialGradient(cx, cy, gr,
+                    new int[]{Appearance.withAlpha(accent, a),
+                            Appearance.withAlpha(accent, a / 3),
+                            Appearance.withAlpha(accent, 0)},
+                    new float[]{0f, 0.55f, 1f}, Shader.TileMode.CLAMP));
+            canvas.drawCircle(cx, cy, gr, paint);
+            paint.setShader(null);
+        }
 
         int iconColor;
         if (glass) {

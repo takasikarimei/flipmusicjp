@@ -138,6 +138,20 @@ final class Prefs {
     static int progressStyle(Context c) { return getInt(c, "progress_style", 0); }
     static void setProgressStyle(Context c, int v) { putInt(c, "progress_style", v); }
 
+    // ---- オーディオビジュアライザー ----
+    /** 表示するか（既定ON）。 */
+    static boolean vizEnabled(Context c) { return getBool(c, "viz_enabled", true); }
+    static void setVizEnabled(Context c, boolean v) { putBool(c, "viz_enabled", v); }
+
+    /** スタイル: 0=バー 1=グロー 2=両方（既定）。 */
+    static int vizStyle(Context c) { return getInt(c, "viz_style", 2); }
+    static void setVizStyle(Context c, int v) { putInt(c, "viz_style", v); }
+
+    /** 実音声に反応させる（RECORD_AUDIO権限が必要。既定OFFで、
+     *  設定でONにしたときだけ権限を要求する）。 */
+    static boolean vizReal(Context c) { return getBool(c, "viz_real", false); }
+    static void setVizReal(Context c, boolean v) { putBool(c, "viz_real", v); }
+
     // ---- アプリ内アップデート ----
     /** 最後に自動で更新確認した時刻（ms）。 */
     static long lastUpdateCheck(Context c) {

@@ -79,6 +79,8 @@ public class MainActivity extends Activity {
     private FrameLayout artWrap;
     private TextView sourceLabel, title, artist, elapsed, total, volLabel, status, clock;
     private WaveProgressView progress;
+    private VisualizerView visualizer;
+    private String lastTrackKey = "";
     private TransportButton shuffleBtn, prevBtn, playBtn, nextBtn, plusBtn;
     private GlassButton volDownBtn, volUpBtn, gearBtn;
     private Button actionBtn;
@@ -274,6 +276,7 @@ public class MainActivity extends Activity {
                 FrameLayout.LayoutParams.MATCH_PARENT, FrameLayout.LayoutParams.MATCH_PARENT));
 
         content = new LinearLayout(this);
+        content.setClipChildren(false);
         content.setOrientation(LinearLayout.VERTICAL);
         root.addView(content, new FrameLayout.LayoutParams(
                 FrameLayout.LayoutParams.MATCH_PARENT, FrameLayout.LayoutParams.MATCH_PARENT));
@@ -286,10 +289,14 @@ public class MainActivity extends Activity {
         sourceLabel.setGravity(Gravity.LEFT | Gravity.CENTER_VERTICAL);
         sourceLabel.setSingleLine(true);
         sourceLabel.setEllipsize(TextUtils.TruncateAt.END);
+        sourceLabel.setLetterSpacing(0.06f);
+        sourceLabel.setShadowLayer(dp(4), 0, dp(1), 0x66000000);
         topRow.addView(sourceLabel, new LinearLayout.LayoutParams(0,
                 LinearLayout.LayoutParams.WRAP_CONTENT, 1f));
         clock = tv("", 15, Color.WHITE, true);
         clock.setGravity(Gravity.CENTER);
+        clock.setLetterSpacing(0.04f);
+        clock.setShadowLayer(dp(4), 0, dp(1), 0x66000000);
         topRow.addView(clock, new LinearLayout.LayoutParams(
                 LinearLayout.LayoutParams.WRAP_CONTENT,
                 LinearLayout.LayoutParams.WRAP_CONTENT));
@@ -313,6 +320,8 @@ public class MainActivity extends Activity {
         title.setEllipsize(TextUtils.TruncateAt.MARQUEE);
         title.setMarqueeRepeatLimit(-1);
         title.setSelected(true);
+        title.setLetterSpacing(-0.01f);
+        title.setShadowLayer(dp(6), 0, dp(2), 0x80000000);
         content.addView(title);
 
         artist = tv("", 15, 0xD9FFFFFF, false);
@@ -320,8 +329,21 @@ public class MainActivity extends Activity {
         artist.setEllipsize(TextUtils.TruncateAt.MARQUEE);
         artist.setMarqueeRepeatLimit(-1);
         artist.setSelected(true);
-        artist.setLetterSpacing(0.04f);
+        artist.setLetterSpacing(0.05f);
+        artist.setShadowLayer(dp(4), 0, dp(1), 0x66000000);
         content.addView(artist);
+
+        // オーディオビジュアライザー（進行バーの上）
+        visualizer = new VisualizerView(this);
+        visualizer.setLevelListener(level -> {
+            int style = Prefs.vizStyle(this);
+            boolean glow = Prefs.vizEnabled(this) && style != 0 && !compactMode;
+            playBtn.setGlowLevel(glow ? level : 0f);
+        });
+        LinearLayout.LayoutParams vizLp = new LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.MATCH_PARENT, dp(34));
+        vizLp.setMargins(0, dp(6), 0, 0);
+        content.addView(visualizer, vizLp);
 
         // 進捗バー＋時間
         seekBox = new LinearLayout(this);
@@ -391,6 +413,8 @@ public class MainActivity extends Activity {
 
         // トランスポート
         transportRow = new LinearLayout(this);
+        transportRow.setClipChildren(false);
+        transportRow.setClipToPadding(false);
         transportRow.setOrientation(LinearLayout.HORIZONTAL);
         transportRow.setGravity(Gravity.CENTER);
         shuffleBtn = new TransportButton(this, 3, "シャッフル");
@@ -739,6 +763,26 @@ public class MainActivity extends Activity {
         volumeRow.setVisibility(!compactMode && Prefs.showVolume(this)
                 ? View.VISIBLE : View.GONE);
 
+        // ビジュアライザー（バー／グロー／両方。コンパクトはバーのみ簡略表示）
+        boolean vizOn = Prefs.vizEnabled(this);
+        int vizStyle = Prefs.vizStyle(this);
+        visualizer.setAccent(accent);
+        visualizer.setEnabledViz(vizOn);
+        visualizer.setBarsVisible(vizOn && vizStyle != 1);
+        visualizer.setRealWanted(vizOn && Prefs.vizReal(this)
+                && hasRecordPermission());
+        if (!vizOn || vizStyle == 0 || compactMode) playBtn.setGlowLevel(0f);
+        LinearLayout.LayoutParams vizLp =
+                (LinearLayout.LayoutParams) visualizer.getLayoutParams();
+        if (vizLp != null) {
+            int vh = compactMode
+                    ? Math.max(dp(14), (int) (lastH * 0.09f)) : dp(34);
+            if (vizLp.height != vh) {
+                vizLp.height = vh;
+                visualizer.setLayoutParams(vizLp);
+            }
+        }
+
         // 進行バー（ウェーブ／シンプル＋光るつまみ）
         progress.setAccent(accent);
         progress.setStyle(Prefs.progressStyle(this) == 1
@@ -759,7 +803,7 @@ public class MainActivity extends Activity {
         if (tLp == null) tLp = new LinearLayout.LayoutParams(
                 LinearLayout.LayoutParams.MATCH_PARENT, th);
         tLp.height = th;
-        tLp.setMargins(0, dp(4), 0, 0);
+        tLp.setMargins(0, dp(6), 0, 0);
         transportRow.setLayoutParams(tLp);
 
         float pillRadius = shape == 0 ? -1 : dp(14);
@@ -842,8 +886,12 @@ public class MainActivity extends Activity {
 
     /** 下部ほど濃いスクリム（全面ジャケット時の文字可読性用）。 */
     private GradientDrawable scrim() {
-        return new GradientDrawable(GradientDrawable.Orientation.TOP_BOTTOM,
-                new int[]{0x33000000, 0x1A000000, 0x8C000000, 0xC7000000});
+        GradientDrawable g = new GradientDrawable(
+                GradientDrawable.Orientation.TOP_BOTTOM,
+                new int[]{0x40000000, 0x14000000, 0x26000000,
+                        0x73000000, 0xB8000000, 0xD9000000});
+        g.setGradientType(GradientDrawable.LINEAR_GRADIENT);
+        return g;
     }
 
     /** 全面ジャケットの配置: 画面を覆い、顔が切れにくいよう上寄せでクロップ。 */
@@ -937,7 +985,13 @@ public class MainActivity extends Activity {
 
         LinearLayout panel = new LinearLayout(this);
         panel.setOrientation(LinearLayout.VERTICAL);
-        panel.setBackground(Appearance.rounded(0xF214141C, dp(24)));
+        GradientDrawable panelBg = new GradientDrawable();
+        panelBg.setShape(GradientDrawable.RECTANGLE);
+        panelBg.setColor(0xF214141C);
+        float pr = dp(28);
+        panelBg.setCornerRadii(new float[]{pr, pr, pr, pr, 0, 0, 0, 0});
+        panelBg.setStroke(Math.max(1, dp(1)), 0x2EFFFFFF);
+        panel.setBackground(panelBg);
         FrameLayout.LayoutParams pLp = new FrameLayout.LayoutParams(
                 FrameLayout.LayoutParams.MATCH_PARENT, FrameLayout.LayoutParams.WRAP_CONTENT,
                 Gravity.BOTTOM);
@@ -1215,6 +1269,31 @@ public class MainActivity extends Activity {
             Prefs.setShowVolume(this, c); applyAppearance();
         });
 
+        sheetContent.addView(sectionLabel("オーディオビジュアライザー"));
+        addToggle(sheetContent, "ビジュアライザーを表示", Prefs.vizEnabled(this), c -> {
+            Prefs.setVizEnabled(this, c);
+            applyAppearance();
+            rebuildSettingsKeepingScroll();
+        });
+        addChips(sheetContent, new String[]{"バー", "グロー", "両方"},
+                Prefs.vizStyle(this), idx -> {
+                    Prefs.setVizStyle(this, idx);
+                    applyAppearance();
+                    rebuildSettingsKeepingScroll();
+                });
+        addToggle(sheetContent, "実音声に反応させる（マイク権限が必要）",
+                Prefs.vizReal(this) && hasRecordPermission(),
+                this::onVizRealToggled);
+        TextView vizNote = tv(visualizer.isRealActive()
+                ? "現在: 実音声の波形で動いています（録音・保存はしません）。"
+                : "現在: 再生状態に連動するシミュレーション表示です"
+                        + "（実際の音声解析ではありません）。"
+                        + "実音声モードでも、端末によっては波形が取れず"
+                        + "シミュレーションになることがあります。",
+                11, 0x80FFFFFF, false);
+        vizNote.setGravity(Gravity.LEFT);
+        sheetContent.addView(vizNote);
+
         sheetContent.addView(sectionLabel("常時オン風モード"));
         addToggle(sheetContent, "無操作15秒で減光して常時表示", Prefs.aodMode(this), c -> {
             Prefs.setAodMode(this, c);
@@ -1328,6 +1407,8 @@ public class MainActivity extends Activity {
         } catch (Exception ignored) {}
         refreshController();
         handler.post(tick);
+        visualizer.resume();
+        visualizer.setPlaying(playing);
         updateFrameLoop();
         resetAodIdleTimer();
         refreshUpdateBadge();
@@ -1351,6 +1432,7 @@ public class MainActivity extends Activity {
             }
         } catch (Exception ignored) {}
         stopFrameLoop();
+        visualizer.suspend();
         exitAodDim();
         handler.removeCallbacksAndMessages(null);
         try { msm.removeOnActiveSessionsChangedListener(sessionsListener); }
@@ -1405,6 +1487,8 @@ public class MainActivity extends Activity {
         currentArt = null;
         if (Prefs.bgStyle(this) >= 2 || Prefs.btnStyle(this) == 1) applyAppearance();
         durationMs = 0;
+        playing = false;
+        visualizer.setPlaying(false);
         progress.setFraction(0f);
         elapsed.setText("0:00"); total.setText("0:00");
         playBtn.setPlaying(false);
@@ -1514,7 +1598,13 @@ public class MainActivity extends Activity {
         if (a == null) a = m.getString(MediaMetadata.METADATA_KEY_ALBUM_ARTIST);
         title.setText(t != null ? t : "（タイトルなし）");
         artist.setText(a != null ? a : "");
-        progress.setSeed((t != null ? t : "") + "\n" + (a != null ? a : ""));
+        String trackKey = (t != null ? t : "") + "\n" + (a != null ? a : "");
+        progress.setSeed(trackKey);
+        visualizer.setSeed(trackKey);
+        if (!trackKey.equals(lastTrackKey) && !lastTrackKey.isEmpty()) {
+            crossfadeTrack();
+        }
+        lastTrackKey = trackKey;
         durationMs = m.getLong(MediaMetadata.METADATA_KEY_DURATION);
         if (durationMs < 0) durationMs = 0;
         total.setText(fmt(durationMs));
@@ -1536,9 +1626,21 @@ public class MainActivity extends Activity {
         MusicWidgetProvider.updateAll(this);
     }
 
+    /** 曲が変わったときの小さなクロスフェード（ジャケット＋曲名）。 */
+    private void crossfadeTrack() {
+        bgView.setAlpha(0.25f);
+        bgView.animate().alpha(1f).setDuration(450).start();
+        for (TextView tv : new TextView[]{title, artist}) {
+            tv.setAlpha(0f);
+            tv.setTranslationY(dp(6));
+            tv.animate().alpha(1f).translationY(0f).setDuration(320).start();
+        }
+    }
+
     private void showState(PlaybackState s) {
         playing = s != null && s.getState() == PlaybackState.STATE_PLAYING;
         playBtn.setPlaying(playing);
+        visualizer.setPlaying(playing);
         updateFrameLoop();
         updateProgress();
         MusicWidgetProvider.updateAll(this);
@@ -1615,6 +1717,63 @@ public class MainActivity extends Activity {
             int max = audio.getStreamMaxVolume(AudioManager.STREAM_MUSIC);
             volLabel.setText(max > 0 ? "音量 " + (cur * 100 / max) + "%" : "");
         } catch (Exception ignored) {}
+    }
+
+    // ---------- ビジュアライザー権限 ----------
+    private boolean hasRecordPermission() {
+        return checkSelfPermission(android.Manifest.permission.RECORD_AUDIO)
+                == android.content.pm.PackageManager.PERMISSION_GRANTED;
+    }
+
+    /** 実音声モードON時だけ、理由を説明してから権限を要求する。 */
+    private void onVizRealToggled(boolean checked) {
+        if (!checked) {
+            Prefs.setVizReal(this, false);
+            applyAppearance();
+            rebuildSettingsKeepingScroll();
+            return;
+        }
+        if (hasRecordPermission()) {
+            Prefs.setVizReal(this, true);
+            applyAppearance();
+            rebuildSettingsKeepingScroll();
+            return;
+        }
+        new AlertDialog.Builder(this)
+                .setTitle("実音声に反応させるには")
+                .setMessage("再生中の音の波形を取るために「マイク」権限が必要です。"
+                        + "録音や保存はしません。音の大きさの変化だけを"
+                        + "ビジュアライザーの表示に使います。\n\n"
+                        + "許可しなくても、再生状態に連動する"
+                        + "シミュレーション表示でそのまま使えます。")
+                .setPositiveButton("権限を許可する", (d, w) -> {
+                    try {
+                        requestPermissions(new String[]{
+                                android.Manifest.permission.RECORD_AUDIO}, 3);
+                    } catch (Exception e) {
+                        toast("権限を要求できませんでした");
+                        rebuildSettingsKeepingScroll();
+                    }
+                })
+                .setNegativeButton("やめる", (d, w) -> rebuildSettingsKeepingScroll())
+                .show();
+    }
+
+    @Override public void onRequestPermissionsResult(int requestCode,
+            String[] permissions, int[] grantResults) {
+        super.onRequestPermissionsResult(requestCode, permissions, grantResults);
+        if (requestCode == 3) {
+            boolean granted = grantResults.length > 0
+                    && grantResults[0]
+                            == android.content.pm.PackageManager.PERMISSION_GRANTED;
+            Prefs.setVizReal(this, granted);
+            toast(granted ? "実音声に反応します"
+                    : "許可されなかったためシミュレーション表示にします");
+            applyAppearance();
+            if (sheet != null && sheet.getVisibility() == View.VISIBLE) {
+                rebuildSettingsKeepingScroll();
+            }
+        }
     }
 
     // ---------- 自動表示設定 ----------
@@ -1967,6 +2126,7 @@ public class MainActivity extends Activity {
         } catch (Exception ignored) {}
         if (aodDim != null) aodDim.setVisibility(View.VISIBLE);
         if (content != null) content.setAlpha(0.55f);
+        visualizer.setDimmed(true);
         aodShiftStep = 0;
         applyAodShift();
         handler.removeCallbacks(aodShiftRunnable);
@@ -1984,6 +2144,7 @@ public class MainActivity extends Activity {
             getWindow().setAttributes(lp);
         } catch (Exception ignored) {}
         if (aodDim != null) aodDim.setVisibility(View.GONE);
+        visualizer.setDimmed(false);
         if (content != null) {
             content.setAlpha(1f);
             content.setTranslationX(0f);
