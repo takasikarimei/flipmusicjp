@@ -173,12 +173,13 @@ final class Glass {
         p.setShader(null);
         p.setStyle(Paint.Style.FILL);
         int[] shadowAlphas = pressed
-                ? new int[]{0x2E, 0x26, 0x1A} : new int[]{0x1F, 0x17, 0x0F};
+                ? new int[]{0x2E, 0x2A, 0x24, 0x1D, 0x14}
+                : new int[]{0x1F, 0x1B, 0x16, 0x11, 0x0B};
         float shadowBase = pressed ? 0.8f : 1.6f;
-        for (int i = 0; i < 3; i++) {
+        for (int i = 0; i < shadowAlphas.length; i++) {
             p.setColor(shadowAlphas[i] << 24);
             canvas.save();
-            canvas.translate(0, (shadowBase + i * 1.1f) * dp);
+            canvas.translate(0, (shadowBase + i * 0.7f) * dp);
             canvas.drawPath(path, p);
             canvas.restore();
         }
@@ -196,11 +197,12 @@ final class Glass {
         // レンズの曲面らしく像が流れる。
         if (drewArt) {
             float minSide = Math.min(b.width(), b.height());
-            float[] ringInsets = {0.16f, 0.10f, 0.05f};
+            // 段階を細かくして屈折の段差（バンディング）を減らす
+            float[] ringInsets = {0.18f, 0.15f, 0.12f, 0.09f, 0.06f, 0.03f};
             float[] ringLens = tallPill
-                    ? new float[]{1.08f, 1.16f, 1.26f}
-                    : new float[]{1.14f, 1.30f, 1.52f};
-            float[] ringShift = {0.03f, 0.06f, 0.10f};
+                    ? new float[]{1.05f, 1.09f, 1.13f, 1.17f, 1.22f, 1.28f}
+                    : new float[]{1.08f, 1.15f, 1.23f, 1.32f, 1.42f, 1.54f};
+            float[] ringShift = {0.02f, 0.035f, 0.05f, 0.065f, 0.085f, 0.105f};
             for (int i = 0; i < ringInsets.length; i++) {
                 float inset = minSide * ringInsets[i];
                 RectF inner = new RectF(b);
@@ -247,8 +249,9 @@ final class Glass {
                 ? Appearance.withAlpha(tintAccent, 0x2E) : 0x14FFFFFF;
         p.setShader(new LinearGradient(b.left + tx, b.top + ty,
                 b.left + b.width() * 0.75f + tx, b.top + b.height() * 0.75f + ty,
-                new int[]{0x4DFFFFFF, specMid, 0x00FFFFFF},
-                new float[]{0f, 0.32f, 0.62f}, Shader.TileMode.CLAMP));
+                new int[]{0x4DFFFFFF, 0x38FFFFFF, specMid, 0x0AFFFFFF, 0x00FFFFFF},
+                new float[]{0f, 0.16f, 0.32f, 0.48f, 0.62f},
+                Shader.TileMode.CLAMP));
         canvas.drawRect(b, p);
         p.setShader(null);
 
@@ -1140,13 +1143,15 @@ final class IslandView extends View {
     private final Paint paint = new Paint(Paint.ANTI_ALIAS_FLAG);
     private Listener listener;
     private Bitmap art;
-    private Bitmap artThumb; // 128px縮小キャッシュ（毎フレーム縮小しない）
+    private Bitmap artThumb; // 192px縮小キャッシュ（毎フレーム縮小しない）
     private String title = "", artist = "", eventText = "";
     private boolean playing = false;
     private int accent = 0xFF8B9DFF;
     private float volumeFrac = -1f; // >=0 のとき音量バー表示
-    private float morph = 0f; // 0=小型 1=展開
+    private float morph = 0f; // 0=小型 1=展開（オーバーシュートで1超えあり）
     private android.animation.ValueAnimator morphAnim;
+    private float thumbPop = 1f; // 曲変更時のジャケットの小さなポップ
+    private float playPop = 1f; // 再生/一時停止切替時のアイコンのポップ
     private float level = 0f;
     private float uiScale = 1f; // サイズ調節（0.4〜1.4）
     private boolean cameraPill = false; // インカメ位置: 通常時は小さく一体化
@@ -1199,10 +1204,11 @@ final class IslandView extends View {
         if (this.art != art) {
             this.art = art;
             artThumb = null;
+            popThumb();
             if (art != null && !art.isRecycled()
-                    && (art.getWidth() > 128 || art.getHeight() > 128)) {
+                    && (art.getWidth() > 192 || art.getHeight() > 192)) {
                 try {
-                    artThumb = Bitmap.createScaledBitmap(art, 128, 128, true);
+                    artThumb = Bitmap.createScaledBitmap(art, 192, 192, true);
                 } catch (Exception ignored) {
                     artThumb = null;
                 }
@@ -1215,7 +1221,33 @@ final class IslandView extends View {
         invalidate();
     }
 
-    void setPlaying(boolean p) { if (playing != p) { playing = p; invalidate(); } }
+    void setPlaying(boolean p) {
+        if (playing != p) { playing = p; popPlay(); invalidate(); }
+    }
+
+    private void popThumb() {
+        android.animation.ValueAnimator a =
+                android.animation.ValueAnimator.ofFloat(0.78f, 1f);
+        a.setDuration(340);
+        a.setInterpolator(new android.view.animation.OvershootInterpolator(2.2f));
+        a.addUpdateListener(v -> {
+            thumbPop = (float) v.getAnimatedValue();
+            invalidate();
+        });
+        a.start();
+    }
+
+    private void popPlay() {
+        android.animation.ValueAnimator a =
+                android.animation.ValueAnimator.ofFloat(0.7f, 1f);
+        a.setDuration(300);
+        a.setInterpolator(new android.view.animation.OvershootInterpolator(2.6f));
+        a.addUpdateListener(v -> {
+            playPop = (float) v.getAnimatedValue();
+            invalidate();
+        });
+        a.start();
+    }
     void setLevel(float v) {
         float nv = Math.max(0f, Math.min(1f, v));
         if (Math.abs(nv - level) > 0.05f) { level = nv; invalidate(); }
@@ -1244,9 +1276,9 @@ final class IslandView extends View {
     private void animateMorph(float target) {
         if (morphAnim != null) morphAnim.cancel();
         morphAnim = android.animation.ValueAnimator.ofFloat(morph, target);
-        morphAnim.setDuration(target > morph ? 240 : 200);
+        morphAnim.setDuration(target > morph ? 300 : 240);
         morphAnim.setInterpolator(
-                new android.view.animation.OvershootInterpolator(0.9f));
+                new android.view.animation.OvershootInterpolator(1.25f));
         morphAnim.addUpdateListener(a -> {
             morph = Math.max(0f, Math.min(1.08f, (float) a.getAnimatedValue()));
             requestLayout();
@@ -1265,9 +1297,10 @@ final class IslandView extends View {
         // 制限する（v5.2.5。インカメ位置では特に狭める）
         float bigW = Math.min(maxW,
                 Math.min(cameraPill ? 264f : 320f, maxW / dp * 0.80f) * dp);
-        float w = smallW + (bigW - smallW) * Math.min(1f, morph);
+        float mf = Math.max(0f, Math.min(1.05f, morph));
+        float w = smallW + (bigW - smallW) * mf;
         float smallH = cameraPill ? 32f : 38f;
-        float h = (smallH + (68f - smallH) * Math.min(1f, morph)) * dp;
+        float h = (smallH + (68f - smallH) * mf) * dp;
         setMeasuredDimension(Math.round(w), Math.round(h));
     }
 
@@ -1356,13 +1389,18 @@ final class IslandView extends View {
         paint.setStyle(Paint.Style.FILL);
 
         float cy = h / 2f;
+        // コンテンツ（ジャケット・文字・波形・ボタン）はピル輪郭の
+        // 内側へ必ずクリッピングする（モーフィング中もはみ出さない）
+        canvas.save();
+        canvas.clipPath(Glass.shapePath(b, radius));
         if (cameraPill) {
             drawCameraLayout(canvas, w, h, dp, m);
+            canvas.restore();
             return;
         }
         // ミニジャケット
-        float thumb = (cameraPill ? 20f + 20f * m : 26f + 14f * m) * dp;
-        float tx = 7f * dp;
+        float thumb = (cameraPill ? 20f + 20f * m : 24f + 12f * m) * dp * thumbPop;
+        float tx = 9f * dp;
         RectF thumbRect = new RectF(tx, cy - thumb / 2f, tx + thumb, cy + thumb / 2f);
         if (art != null && !art.isRecycled()) {
             canvas.save();
@@ -1419,7 +1457,7 @@ final class IslandView extends View {
             float waveW = (cameraPill ? 24f : 34f) * dp;
             canvas.drawText(ellipsize(title, paint,
                     Math.max(0, textMaxW - waveW)), textX, cy + 4f * dp, paint);
-            drawMiniWave(canvas, w - waveW - 10f * dp, cy, waveW, dp);
+            drawMiniWave(canvas, w - waveW - 12f * dp, cy, waveW, dp);
         }
 
         // 展開時の音楽操作（前曲／再生・一時停止／次曲、各48dpタップ領域）
@@ -1429,7 +1467,7 @@ final class IslandView extends View {
             float prevCx = w - 120f * dp;
             float playCx = w - 72f * dp;
             float nextCx = w - 24f * dp;
-            float s = 7f * dp;
+            float s = 7f * dp * playPop;
             Path icon = new Path();
             // リキッド素材の円盤（薄いガラス＋縁ハイライト）
             for (float cx : new float[]{prevCx, playCx, nextCx}) {
@@ -1479,6 +1517,7 @@ final class IslandView extends View {
             canvas.drawRect(nextCx + s * 0.55f, cy - s,
                     nextCx + s * 0.95f, cy + s, paint);
         }
+        canvas.restore();
     }
 
     /**
@@ -1496,8 +1535,8 @@ final class IslandView extends View {
         float blankL = w / 2f - blankHalf;
         float blankR = w / 2f + blankHalf;
         // 左: ミニジャケット
-        float thumb = (20f + 10f * m) * dp;
-        float tx = 7f * dp;
+        float thumb = (19f + 9f * m) * dp * thumbPop;
+        float tx = 9f * dp;
         float thumbCy = cy - 14f * dp * m;
         RectF thumbRect = new RectF(tx, thumbCy - thumb / 2f,
                 tx + thumb, thumbCy + thumb / 2f);
@@ -1518,7 +1557,7 @@ final class IslandView extends View {
         // 右: ミニ波形（空白の右側に収める）
         float waveW = Math.min(30f * dp,
                 Math.max(12f * dp, w - blankR - 14f * dp));
-        drawMiniWave(canvas, w - waveW - 10f * dp, thumbCy, waveW, dp);
+        drawMiniWave(canvas, w - waveW - 12f * dp, thumbCy, waveW, dp);
         if (m <= 0.25f) return; // 通常時はジャケット＋波形だけ
         float textX = tx + thumb + 8f * dp;
         float textMaxW = Math.max(0, blankL - textX - 4f * dp);
@@ -1566,7 +1605,7 @@ final class IslandView extends View {
             float prevCx = w / 2f - 48f * dp;
             float playCx = w / 2f;
             float nextCx = w / 2f + 48f * dp;
-            float s = 6f * dp;
+            float s = 6f * dp * playPop;
             Path icon = new Path();
             for (float cx : new float[]{prevCx, playCx, nextCx}) {
                 paint.setStyle(Paint.Style.FILL);

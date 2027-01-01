@@ -52,6 +52,7 @@ final class VisualizerView extends View {
 
     // 表示レベル（平滑化済み）と目標レベル
     private final float[] levels = new float[BANDS];
+    private final float[] peaks = new float[BANDS]; // ゆっくり落ちるピーク表示
     private final float[] targets = new float[BANDS];
     private float overall = 0f;
     private LevelListener levelListener;
@@ -352,6 +353,8 @@ final class VisualizerView extends View {
             // アタック速く、リリースゆっくり
             float k = t > levels[i] ? 0.55f : 0.16f;
             levels[i] += (t - levels[i]) * k;
+            // ピークは即座に追従し、ゆっくり落ちる（呼吸感）
+            peaks[i] = Math.max(levels[i], peaks[i] - 0.008f);
             sum += levels[i];
         }
         float avg = sum / BANDS;
@@ -403,6 +406,14 @@ final class VisualizerView extends View {
             canvas.drawRoundRect(rect, barW / 2, barW / 2, paint);
         }
         paint.setShader(null);
+        // ピークキャップ（バーより少し上に残ってゆっくり落ちる）
+        paint.setColor(Appearance.withAlpha(accent, 200));
+        for (int i = 0; i < BANDS; i++) {
+            float cx = padX + step * (i + 0.5f);
+            float py = baseY - Math.max(2.2f * dp, peaks[i] * maxH);
+            rect.set(cx - barW / 2, py - 1.6f * dp, cx + barW / 2, py);
+            canvas.drawRoundRect(rect, barW / 2, barW / 2, paint);
+        }
         // ベースライン（静かなときも居場所が分かる細い線）
         paint.setColor(0x2EFFFFFF);
         rect.set(padX, baseY - 0.7f * dp, padX + trackW, baseY + 0.7f * dp);

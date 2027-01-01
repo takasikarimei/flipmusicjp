@@ -123,6 +123,7 @@ public class MainActivity extends Activity {
     private LiquidTextButton actionBtn;
     private LinearLayout statusBox;
     private boolean coverMode = false;
+    private boolean titleAtTop = false; // カバー画面ではタイトル帯を上部へ移す
     private boolean compactMode = false; // Flip4以前（小さいカバー画面）モード
     private FrameLayout modeOverlay;
     private int modeSelection = 0;
@@ -739,6 +740,10 @@ public class MainActivity extends Activity {
         boolean cover = w <= dp(460) && ratio > 0.78f && ratio < 1.25f;
         if (cover != coverMode) {
             coverMode = cover;
+            // カバー画面ではアイランドが出ない分、上部の空きに
+            // タイトル／アーティストを大きく置く（メイン画面は従来配置）
+            applyTitlePlacement();
+            applyAppearance();
         }
         int side = compactMode ? dp(10)
                 : (cover ? dp(14) : (w > dp(560) ? dp(56) : dp(20)));
@@ -771,6 +776,42 @@ public class MainActivity extends Activity {
             }
         }
         if (compactMode) applyCompactSizing(w, h);
+    }
+
+    /**
+     * タイトル／アーティスト帯の配置。
+     * カバー画面（コンパクト以外）ではアイランドが表示されないため、
+     * 空いた上部（時計行の直下）にタイトルとアーティストを大きく置く。
+     * メイン画面とコンパクトモードでは従来どおりジャケット余白の下に置く。
+     * ビュー自体を移動するので、曲名更新・長押し共有・ウェル表示はそのまま効く。
+     */
+    private void applyTitlePlacement() {
+        if (content == null || title == null || artist == null
+                || artWrap == null || topRow == null) return;
+        boolean wantTop = coverMode && !compactMode;
+        if (wantTop != titleAtTop) {
+            titleAtTop = wantTop;
+            content.removeView(title);
+            content.removeView(artist);
+            int insertAt = wantTop
+                    ? content.indexOfChild(topRow) + 1
+                    : content.indexOfChild(artWrap) + 1;
+            if (insertAt < 0) insertAt = content.getChildCount();
+            content.addView(artist, insertAt);
+            content.addView(title, insertAt);
+        }
+        // カバー画面では上部の主表示として一段大きく、メイン画面は設定値どおり
+        float[] titleSp = {22f, 27f, 32f};
+        float base = titleSp[Math.max(0, Math.min(2, Prefs.titleSize(this)))];
+        if (wantTop) {
+            title.setTextSize(base + 6f);
+            artist.setTextSize(17f);
+            title.setGravity(Gravity.CENTER);
+            artist.setGravity(Gravity.CENTER);
+        } else if (!compactMode) {
+            title.setTextSize(base);
+            artist.setTextSize(15f);
+        }
     }
 
     /**
@@ -1051,6 +1092,8 @@ public class MainActivity extends Activity {
         // テキスト
         float[] titleSp = {22f, 27f, 32f};
         title.setTextSize(titleSp[Math.max(0, Math.min(2, Prefs.titleSize(this)))]);
+        // カバー画面では上部主表示の配置・サイズを優先する
+        applyTitlePlacement();
         // Flip4以前モードでは小さい画面に収めるため要素を絞る
         artist.setVisibility(!compactMode && Prefs.showArtist(this)
                 ? View.VISIBLE : View.GONE);
@@ -1158,8 +1201,8 @@ public class MainActivity extends Activity {
     /** 安価なぼかし: 極小に縮小して引き伸ばす（フィルタ補間でぼける）。 */
     private Bitmap blurred(Bitmap src) {
         try {
-            int w = 28;
-            int h = Math.max(1, Math.round(28f * src.getHeight() / src.getWidth()));
+            int w = 56;
+            int h = Math.max(1, Math.round(56f * src.getHeight() / src.getWidth()));
             return Bitmap.createScaledBitmap(src, w, h, true);
         } catch (Exception e) {
             return src;
@@ -1182,13 +1225,15 @@ public class MainActivity extends Activity {
         }
         if (glassArtSource == currentArt && glassBackdrop.blurredArt != null) return;
         try {
-            // 極小に縮小→拡大で滑らかなぼかしにする
-            int sw = 24;
-            int sh = Math.max(1, Math.round(24f * currentArt.getHeight()
+            // 縮小→拡大で滑らかなぼかしにする。リキッドの屈折サンプリング
+            // 解像度を上げるため、従来（24→120）より一段細かく保持する。
+            // 曲が変わったときだけ作り直すキャッシュなので毎描画のコストは増えない
+            int sw = 64;
+            int sh = Math.max(1, Math.round(64f * currentArt.getHeight()
                     / currentArt.getWidth()));
             Bitmap tiny = Bitmap.createScaledBitmap(currentArt, sw, sh, true);
             glassBackdrop.blurredArt = Bitmap.createScaledBitmap(
-                    tiny, 120, Math.max(1, Math.round(120f * sh / sw)), true);
+                    tiny, 320, Math.max(1, Math.round(320f * sh / sw)), true);
             // リキッドのティント反転用に平均輝度を1回だけ測る
             double lumSum = 0;
             int lumCount = 0;
@@ -1245,9 +1290,11 @@ public class MainActivity extends Activity {
     private GradientDrawable scrim(int accent) {
         int tinted = Appearance.withAlpha(
                 Appearance.mix(Color.BLACK, accent, 0.16f), 0xD9);
+        // カバー画面は上部にタイトル帯があるため、上端スクリムを濃くする
+        int topScrim = (coverMode && !compactMode) ? 0x73000000 : 0x40000000;
         GradientDrawable g = new GradientDrawable(
                 GradientDrawable.Orientation.TOP_BOTTOM,
-                new int[]{0x40000000, 0x14000000, 0x26000000,
+                new int[]{topScrim, 0x1F000000, 0x26000000,
                         0x73000000, 0xB8000000, tinted});
         g.setGradientType(GradientDrawable.LINEAR_GRADIENT);
         return g;
@@ -1722,8 +1769,17 @@ public class MainActivity extends Activity {
                     .setInterpolator(new android.view.animation.OvershootInterpolator(0.8f))
                     .start();
         } else {
-            sheet.setVisibility(View.GONE);
             islandPreviewing = false;
+            // 閉じるときも小さく沈んで消える（出現モーフの逆再生）
+            LinearLayout panel = (LinearLayout) sheet.getChildAt(1);
+            sheet.animate().alpha(0f).setDuration(200).start();
+            panel.animate().scaleX(0.94f).scaleY(0.95f)
+                    .translationY(dp(20)).setDuration(240)
+                    .setInterpolator(
+                            new android.view.animation.AccelerateInterpolator(1.4f))
+                    .withEndAction(() -> {
+                        if (!settingsOpen) sheet.setVisibility(View.GONE);
+                    }).start();
             applyAppearance(); // アイランド表示を戻す
             resetAodIdleTimer();
         }
@@ -2653,6 +2709,7 @@ public class MainActivity extends Activity {
         if (Prefs.islandMode(this) == 2) IslandService.start(this);
         visualizer.resume();
         visualizer.setPlaying(playing);
+        animateEntrance();
         updateFrameLoop();
         resetAodIdleTimer();
         refreshUpdateBadge();
@@ -2885,6 +2942,30 @@ public class MainActivity extends Activity {
         }
     }
 
+    /**
+     * 表示開始時の入場モーション。上段→タイトル→操作カプセルの順に
+     * わずかに遅らせて浮かび上がらせる（減光中・設定表示中はしない）。
+     */
+    private void animateEntrance() {
+        if (aodDimmed || content == null) return;
+        if (sheet != null && sheet.getVisibility() == View.VISIBLE) return;
+        View[] views = {topRow, title, artist, visualizer, seekBox,
+                transportRow, volumeRow};
+        for (int i = 0; i < views.length; i++) {
+            View v = views[i];
+            if (v == null || v.getVisibility() != View.VISIBLE) continue;
+            v.animate().cancel();
+            v.setAlpha(0f);
+            v.setTranslationY(dp(10));
+            v.animate().alpha(1f).translationY(0f)
+                    .setStartDelay(i * 45L)
+                    .setDuration(340)
+                    .setInterpolator(new android.view.animation
+                            .DecelerateInterpolator(1.6f))
+                    .start();
+        }
+    }
+
     /** 曲が変わったときの小さなクロスフェード（ジャケット＋曲名）。 */
     private void crossfadeTrack() {
         bgView.animate().cancel();
@@ -2897,11 +2978,18 @@ public class MainActivity extends Activity {
         bgView.setScaleY(from);
         bgView.animate().alpha(1f).scaleX(1f).scaleY(1f)
                 .setDuration(450).start();
-        for (TextView tv : new TextView[]{title, artist}) {
-            tv.setAlpha(0f);
-            tv.setTranslationY(dp(6));
-            tv.animate().alpha(1f).translationY(0f).setDuration(320).start();
-        }
+        title.setAlpha(0f);
+        title.setTranslationY(dp(8));
+        title.animate().alpha(1f).translationY(0f).setStartDelay(0)
+                .setDuration(340)
+                .setInterpolator(new android.view.animation
+                        .DecelerateInterpolator(1.6f)).start();
+        artist.setAlpha(0f);
+        artist.setTranslationY(dp(8));
+        artist.animate().alpha(1f).translationY(0f).setStartDelay(70)
+                .setDuration(340)
+                .setInterpolator(new android.view.animation
+                        .DecelerateInterpolator(1.6f)).start();
     }
 
     private void showState(PlaybackState s) {
