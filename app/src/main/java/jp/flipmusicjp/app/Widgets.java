@@ -1129,6 +1129,7 @@ final class IslandView extends View {
     private float morph = 0f; // 0=小型 1=展開
     private android.animation.ValueAnimator morphAnim;
     private float level = 0f;
+    private float uiScale = 1f; // サイズ調節（0.7〜1.4）
     private long downMs = 0L;
     private float downX = 0f;
 
@@ -1138,6 +1139,15 @@ final class IslandView extends View {
     }
 
     void setListener(Listener l) { listener = l; }
+
+    void setUiScale(float scale) {
+        float ns = Math.max(0.7f, Math.min(1.4f, scale));
+        if (Math.abs(ns - uiScale) > 0.001f) {
+            uiScale = ns;
+            requestLayout();
+            invalidate();
+        }
+    }
 
     void setTrack(Bitmap art, String title, String artist,
                   boolean playing, int accent) {
@@ -1190,7 +1200,7 @@ final class IslandView extends View {
     }
 
     @Override protected void onMeasure(int wSpec, int hSpec) {
-        float dp = getResources().getDisplayMetrics().density;
+        float dp = getResources().getDisplayMetrics().density * uiScale;
         int maxW = MeasureSpec.getSize(wSpec);
         float smallW = Math.min(maxW, 168f * dp);
         float bigW = Math.min(maxW, 320f * dp);
@@ -1210,13 +1220,12 @@ final class IslandView extends View {
                 float w = getWidth(), h = getHeight();
                 if (dt > 550) {
                     if (listener != null) listener.onOpenApp();
-                } else if (isExpanded() && e.getX() > w - 96f
-                        * getResources().getDisplayMetrics().density) {
+                } else if (isExpanded() && e.getX() > w - 96f * getResources().getDisplayMetrics().density * uiScale) {
                     // 右側の操作ゾーン: 左半分=再生/一時停止 右半分=次曲
                     float zoneX = e.getX() - (w - 96f
-                            * getResources().getDisplayMetrics().density);
+                            * getResources().getDisplayMetrics().density * uiScale);
                     if (listener != null) {
-                        if (zoneX < 48f * getResources().getDisplayMetrics().density) {
+                        if (zoneX < 48f * getResources().getDisplayMetrics().density * uiScale) {
                             listener.onPlayPause();
                         } else {
                             listener.onNext();
@@ -1240,7 +1249,7 @@ final class IslandView extends View {
         super.onDraw(canvas);
         float w = getWidth(), h = getHeight();
         if (w <= 0 || h <= 0) return;
-        float dp = getResources().getDisplayMetrics().density;
+        float dp = getResources().getDisplayMetrics().density * uiScale;
         float m = Math.min(1f, morph);
         RectF b = new RectF(1f * dp, 1f * dp, w - 1f * dp, h - 1f * dp);
         float radius = h / 2f;

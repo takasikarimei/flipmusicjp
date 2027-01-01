@@ -216,6 +216,39 @@ final class Prefs {
     static int islandMode(Context c) { return getInt(c, "island_mode", 1); }
     static void setIslandMode(Context c, int v) { putInt(c, "island_mode", v); }
 
+    /**
+     * アイランドの位置・サイズ調節（v5.2.1）。
+     * カバー画面とメイン画面で最適位置が違うため画面ごとに保存する。
+     * 横位置: 中央からのずれdp（-160〜160）、縦位置: 上端からの追加dp
+     * （0〜400）、サイズ: 70〜140%。
+     */
+    private static String islandKey(boolean cover, String kind) {
+        return "island_" + kind + (cover ? "_cover" : "_main");
+    }
+    static int islandOffsetX(Context c, boolean cover) {
+        return getInt(c, islandKey(cover, "x"), 0);
+    }
+    static void setIslandOffsetX(Context c, boolean cover, int v) {
+        putInt(c, islandKey(cover, "x"), Math.max(-160, Math.min(160, v)));
+    }
+    static int islandOffsetY(Context c, boolean cover) {
+        return getInt(c, islandKey(cover, "y"), 0);
+    }
+    static void setIslandOffsetY(Context c, boolean cover, int v) {
+        putInt(c, islandKey(cover, "y"), Math.max(0, Math.min(400, v)));
+    }
+    static int islandScalePct(Context c, boolean cover) {
+        return getInt(c, islandKey(cover, "scale"), 100);
+    }
+    static void setIslandScalePct(Context c, boolean cover, int v) {
+        putInt(c, islandKey(cover, "scale"), Math.max(70, Math.min(140, v)));
+    }
+    static void resetIslandLayout(Context c, boolean cover) {
+        setIslandOffsetX(c, cover, 0);
+        setIslandOffsetY(c, cover, 0);
+        setIslandScalePct(c, cover, 100);
+    }
+
     /** シェイクで次の曲（既定OFF。誤爆防止のため明示ONのみ）。 */
     static boolean shakeNext(Context c) { return getBool(c, "shake_next", false); }
     static void setShakeNext(Context c, boolean v) { putBool(c, "shake_next", v); }

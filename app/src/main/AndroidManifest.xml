@@ -19,6 +19,8 @@
     <uses-permission android:name="android.permission.INTERNET"/>
     <uses-permission android:name="android.permission.REQUEST_INSTALL_PACKAGES"/>
     <queries>
+        <!-- Shizukuの有無確認・起動用（パッケージ可視性） -->
+        <package android:name="moe.shizuku.privileged.api"/>
         <package android:name="com.spotify.music"/>
         <package android:name="com.google.android.apps.youtube.music"/>
         <package android:name="com.amazon.mp3"/>
@@ -65,10 +67,12 @@
             <property android:name="android.app.PROPERTY_SPECIAL_USE_FGS_SUBTYPE"
                 android:value="Show a Dynamic Island style music pill overlay when the user enabled always-on island display."/>
         </service>
+        <!-- 公式指定どおり。permissionは通常アプリからproviderを守るため -->
         <provider android:name="rikka.shizuku.ShizukuProvider"
             android:authorities="jp.flipmusicjp.app.shizuku"
             android:enabled="true" android:exported="true"
-            android:multiprocess="false"/>
+            android:multiprocess="false"
+            android:permission="android.permission.INTERACT_ACROSS_USERS_FULL"/>
         <meta-data android:name="moe.shizuku.client.V3_SUPPORT"
             android:value="true"/>
         <receiver android:name=".SleepReceiver" android:exported="false"/>

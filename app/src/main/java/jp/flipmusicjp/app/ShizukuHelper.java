@@ -28,11 +28,54 @@ final class ShizukuHelper {
     interface Callback { void onResult(String message); }
 
     private static final String SHIZUKU_PKG = "moe.shizuku.privileged.api";
+    private static final int REQUEST_CODE = 1001;
     private static IShellService shellService;
     private static ServiceConnection connection;
-    private static boolean listenerAdded = false;
+    private static boolean listenersAdded = false;
+    private static Callback stateListener;
+    private static Callback pendingPermissionCallback;
+
+    /**
+     * 起動時に1回呼ぶ。binder受信（sticky）・binder死亡・許可結果を
+     * 監視し、状態が変わるたび stateListener へ通知する。
+     * v5.2.0ではリスナーを許可要求時にしか張らず結果も捨てていたため、
+     * 許可しても表示が更新されなかった。
+     */
+    static void init(Callback listener) {
+        stateListener = listener;
+        if (listenersAdded) return;
+        listenersAdded = true;
+        try {
+            Shizuku.addBinderReceivedListenerSticky(() -> notifyState(null));
+            Shizuku.addBinderDeadListener(() -> {
+                shellService = null;
+                notifyState(null);
+            });
+            Shizuku.addRequestPermissionResultListener(
+                    (requestCode, grantResult) -> {
+                        if (requestCode != REQUEST_CODE) return;
+                        String msg = grantResult
+                                == PackageManager.PERMISSION_GRANTED
+                                ? "Shizukuを許可しました"
+                                : "Shizukuの許可が拒否されました。"
+                                        + "Shizukuアプリの「許可されたアプリ」"
+                                        + "からも許可できます";
+                        Callback cb = pendingPermissionCallback;
+                        pendingPermissionCallback = null;
+                        if (cb != null) cb.onResult(msg);
+                        notifyState(null);
+                    });
+        } catch (Exception ignored) {}
+    }
+
+    private static void notifyState(String message) {
+        Callback l = stateListener;
+        if (l != null) l.onResult(message);
+    }
 
     static boolean isInstalled(Context c) {
+        // binderが届いていれば確実に入っている
+        if (isRunning()) return true;
         try {
             c.getPackageManager().getPackageInfo(SHIZUKU_PKG, 0);
             return true;
@@ -50,8 +93,13 @@ final class ShizukuHelper {
     }
 
     static boolean isGranted(Context c) {
-        if (!isInstalled(c) || !isRunning()) return false;
+        if (!isRunning()) return false;
         try {
+            if (Shizuku.isPreV11()) {
+                return c.checkSelfPermission(
+                        "moe.shizuku.manager.permission.API_V23")
+                        == PackageManager.PERMISSION_GRANTED;
+            }
             return Shizuku.checkSelfPermission()
                     == PackageManager.PERMISSION_GRANTED;
         } catch (Exception e) {
@@ -59,19 +107,38 @@ final class ShizukuHelper {
         }
     }
 
+    /** 診断付き状態表示（binder受信・バージョン・uid・権限）。 */
     static String statusText(Context c) {
-        if (!isInstalled(c)) {
-            return "状態: Shizuku未インストール（連携なしでも使えます）";
+        boolean installed = isInstalled(c);
+        boolean binder = isRunning();
+        StringBuilder sb = new StringBuilder();
+        if (!installed) {
+            sb.append("状態: Shizuku未インストール（連携なしでも使えます）");
+        } else if (!binder) {
+            sb.append("状態: Shizukuは入っていますが、まだ連携できていません。"
+                    + "Shizukuアプリで開始したあと、このアプリを"
+                    + "再起動してみてください");
+        } else if (!isGranted(c)) {
+            sb.append("状態: Shizuku連携済み・未許可。"
+                    + "下のボタンで許可ダイアログを出してください");
+        } else {
+            sb.append("状態: Shizuku許可済み（カバー画面への直接起動や"
+                    + "権限付与の簡略化が使えます）");
         }
-        if (!isRunning()) {
-            return "状態: Shizukuは入っていますが起動していません。"
-                    + "Shizukuアプリで開始してください";
+        sb.append("\n診断: インストール=").append(installed ? "あり" : "なし")
+                .append(" / binder=").append(binder ? "受信済み" : "未受信");
+        if (binder) {
+            try {
+                sb.append(" / Shizuku v").append(Shizuku.getVersion())
+                        .append(".").append(Shizuku.getServerPatchVersion())
+                        .append(" / uid=").append(Shizuku.getUid())
+                        .append(" / 権限=")
+                        .append(isGranted(c) ? "許可" : "未許可");
+            } catch (Exception e) {
+                sb.append(" / 詳細取得エラー: ").append(e.getMessage());
+            }
         }
-        if (!isGranted(c)) {
-            return "状態: Shizuku起動中・未許可";
-        }
-        return "状態: Shizuku許可済み（カバー画面への直接起動や"
-                + "権限付与の簡略化が使えます）";
+        return sb.toString();
     }
 
     static void requestPermission(Context c, Callback cb) {
@@ -81,19 +148,22 @@ final class ShizukuHelper {
             return;
         }
         if (!isRunning()) {
-            // Shizukuアプリを開いて開始してもらう
+            // binder未受信: Shizuku未起動か、起動前にこのアプリが
+            // 立ち上がっていた可能性。Shizukuアプリを開いて案内する
             try {
                 Intent i = c.getPackageManager()
                         .getLaunchIntentForPackage(SHIZUKU_PKG);
                 if (i != null) {
                     i.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK);
                     c.startActivity(i);
-                    cb.onResult("Shizukuアプリを開きました。開始してから"
-                            + "戻ってきてください");
+                    cb.onResult("まだShizukuと連携できていません。"
+                            + "Shizukuアプリで「開始」になっているか確認し、"
+                            + "このアプリを再起動してからもう一度どうぞ");
                     return;
                 }
             } catch (Exception ignored) {}
-            cb.onResult("Shizukuが起動していません");
+            cb.onResult("まだShizukuと連携できていません（binder未受信）。"
+                    + "Shizukuを開始してこのアプリを再起動してください");
             return;
         }
         if (isGranted(c)) {
@@ -101,18 +171,23 @@ final class ShizukuHelper {
             return;
         }
         try {
-            if (!listenerAdded) {
-                listenerAdded = true;
-                Shizuku.addRequestPermissionResultListener(
-                        (requestCode, grantResult) -> {
-                            // 結果は設定画面の再表示で反映される
-                        });
+            if (Shizuku.shouldShowRequestPermissionRationale()) {
+                // 「今後表示しない」で拒否済みだとダイアログが出ない
+                cb.onResult("許可ダイアログが出ない状態です。"
+                        + "Shizukuアプリの「許可されたアプリ」から"
+                        + "FlipMusic JPを許可してください");
+                return;
             }
-            Shizuku.requestPermission(1001);
-            cb.onResult("許可ダイアログを出しました。許可したら"
-                    + "設定を開き直してください");
+        } catch (Exception ignored) {}
+        try {
+            pendingPermissionCallback = cb;
+            Shizuku.requestPermission(REQUEST_CODE);
+            // 結果はinit()のリスナーで受け取り、表示を即時更新する
         } catch (Exception e) {
-            cb.onResult("許可を要求できませんでした");
+            pendingPermissionCallback = null;
+            cb.onResult("許可を要求できませんでした: "
+                    + e.getClass().getSimpleName()
+                    + (e.getMessage() != null ? " " + e.getMessage() : ""));
         }
     }
 
@@ -147,7 +222,9 @@ final class ShizukuHelper {
             };
             Shizuku.bindUserService(args, connection);
         } catch (Exception e) {
-            cb.onResult("Shizukuサービスに接続できませんでした");
+            cb.onResult("Shizukuサービスに接続できませんでした: "
+                    + e.getClass().getSimpleName()
+                    + (e.getMessage() != null ? " " + e.getMessage() : ""));
         }
     }
 

@@ -51,6 +51,7 @@ public class IslandService extends Service {
     };
     private final Runnable visibilityCheck = new Runnable() {
         @Override public void run() {
+            applyIslandLayout();
             updateVisibility();
             handler.postDelayed(this, 1500);
         }
@@ -150,7 +151,7 @@ public class IslandService extends Service {
                         | WindowManager.LayoutParams.FLAG_LAYOUT_IN_SCREEN,
                 PixelFormat.TRANSLUCENT);
         islandLp.gravity = Gravity.TOP | Gravity.CENTER_HORIZONTAL;
-        islandLp.y = (int) (8 * getResources().getDisplayMetrics().density);
+        applyIslandLayout();
 
         IntentFilter filter = new IntentFilter();
         filter.addAction(Intent.ACTION_SCREEN_OFF);
@@ -179,9 +180,31 @@ public class IslandService extends Service {
             stopSelf();
             return START_NOT_STICKY;
         }
+        applyIslandLayout();
         refresh(false);
         updateVisibility();
         return START_STICKY;
+    }
+
+    /**
+     * 保存済みの位置・サイズをオーバーレイへ反映する。
+     * 画面判定はアプリ内と同じヒューリスティック
+     * （ほぼ正方形の小さい画面＝カバー画面）。
+     */
+    private void applyIslandLayout() {
+        if (island == null || islandLp == null) return;
+        android.util.DisplayMetrics dm = getResources().getDisplayMetrics();
+        boolean cover = dm.widthPixels > 0 && dm.widthPixels <= 900
+                && dm.heightPixels <= dm.widthPixels * 1.35f;
+        float density = dm.density;
+        island.setUiScale(Prefs.islandScalePct(this, cover) / 100f);
+        islandLp.x = Math.round(Prefs.islandOffsetX(this, cover) * density);
+        islandLp.y = Math.round(
+                (8 + Prefs.islandOffsetY(this, cover)) * density);
+        if (islandAdded && wm != null) {
+            try { wm.updateViewLayout(island, islandLp); }
+            catch (Exception ignored) {}
+        }
     }
 
     @Override public void onDestroy() {

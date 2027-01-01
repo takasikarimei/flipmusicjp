@@ -59,6 +59,7 @@ import android.widget.ImageView;
 import android.widget.LinearLayout;
 import android.widget.ProgressBar;
 import android.widget.ScrollView;
+import android.widget.SeekBar;
 import android.widget.Switch;
 import android.widget.TextView;
 import android.widget.Toast;
@@ -361,6 +362,13 @@ public class MainActivity extends Activity {
             }
         }
         compactMode = Prefs.deviceMode(this) == Prefs.MODE_FLIP4;
+        // Shizukuのbinder受信・許可結果を監視し、設定表示を即時更新
+        ShizukuHelper.init(msg -> runOnUiThread(() -> {
+            if (msg != null) toast(msg);
+            if (sheet != null && sheet.getVisibility() == View.VISIBLE) {
+                rebuildSettingsKeepingScroll();
+            }
+        }));
         buildUi();
         applyAppearance();
         if (firstLaunchSelection) {
@@ -610,6 +618,7 @@ public class MainActivity extends Activity {
                 Gravity.TOP | Gravity.CENTER_HORIZONTAL);
         islLp.setMargins(0, dp(8), 0, 0);
         root.addView(island, islLp);
+        applyIslandLayout();
 
         // 常時オン風モードの減光スクリム（タッチは透過）
         aodDim = new View(this);
@@ -1771,6 +1780,44 @@ public class MainActivity extends Activity {
         parent.addView(row);
     }
 
+    /** ラベル＋現在値＋スライダーの行（アイランド位置調節用）。 */
+    private void addSliderRow(LinearLayout parent, String label,
+                              int min, int max, int value, String unit,
+                              IntCallback onChange) {
+        LinearLayout head = new LinearLayout(this);
+        head.setOrientation(LinearLayout.HORIZONTAL);
+        head.setGravity(Gravity.CENTER_VERTICAL);
+        head.setPadding(dp(2), dp(6), dp(2), 0);
+        TextView t = tv(label, 15, Color.WHITE, false);
+        t.setGravity(Gravity.LEFT | Gravity.CENTER_VERTICAL);
+        head.addView(t, new LinearLayout.LayoutParams(0,
+                LinearLayout.LayoutParams.WRAP_CONTENT, 1f));
+        TextView val = tv(value + unit, 13, 0xB3FFFFFF, false);
+        val.setGravity(Gravity.RIGHT | Gravity.CENTER_VERTICAL);
+        head.addView(val);
+        parent.addView(head);
+        SeekBar bar = new SeekBar(this);
+        bar.setMax(max - min);
+        bar.setProgress(value - min);
+        int accent = Appearance.accent(this);
+        bar.setProgressTintList(ColorStateList.valueOf(accent));
+        bar.setThumbTintList(ColorStateList.valueOf(Color.WHITE));
+        bar.setOnSeekBarChangeListener(new SeekBar.OnSeekBarChangeListener() {
+            @Override public void onProgressChanged(SeekBar s, int p,
+                                                    boolean fromUser) {
+                if (!fromUser) return;
+                int v = min + p;
+                val.setText(v + unit);
+                onChange.run(v);
+            }
+            @Override public void onStartTrackingTouch(SeekBar s) {}
+            @Override public void onStopTrackingTouch(SeekBar s) {}
+        });
+        parent.addView(bar, new LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.MATCH_PARENT,
+                LinearLayout.LayoutParams.WRAP_CONTENT));
+    }
+
     private void rebuildSettingsKeepingScroll() {
         int y = sheetScroll != null ? sheetScroll.getScrollY() : 0;
         buildSettingsContent();
@@ -2152,6 +2199,51 @@ public class MainActivity extends Activity {
                 11, 0x80FFFFFF, false);
         islandNote.setGravity(Gravity.LEFT);
         sheetContent.addView(islandNote);
+        // アイランド位置・サイズ調節（今の画面用に保存。動かすとプレビュー）
+        boolean coverScreen = isCoverScreen();
+        TextView islandPosLabel = tv("アイランドの位置・サイズ（"
+                + (coverScreen ? "カバー画面" : "メイン画面")
+                + "用に保存されます）", 13, 0xE6FFFFFF, true);
+        islandPosLabel.setGravity(Gravity.LEFT);
+        LinearLayout.LayoutParams iplLp = new LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.MATCH_PARENT,
+                LinearLayout.LayoutParams.WRAP_CONTENT);
+        iplLp.setMargins(0, dp(10), 0, 0);
+        sheetContent.addView(islandPosLabel, iplLp);
+        addSliderRow(sheetContent, "横位置", -160, 160,
+                Prefs.islandOffsetX(this, coverScreen), "", v -> {
+                    Prefs.setIslandOffsetX(this, coverScreen, v);
+                    applyIslandLayout();
+                    previewIslandLayout();
+                });
+        addSliderRow(sheetContent, "縦位置", 0, 400,
+                Prefs.islandOffsetY(this, coverScreen), "", v -> {
+                    Prefs.setIslandOffsetY(this, coverScreen, v);
+                    applyIslandLayout();
+                    previewIslandLayout();
+                });
+        addSliderRow(sheetContent, "サイズ", 70, 140,
+                Prefs.islandScalePct(this, coverScreen), "%", v -> {
+                    Prefs.setIslandScalePct(this, coverScreen, v);
+                    applyIslandLayout();
+                    previewIslandLayout();
+                });
+        LiquidTextButton islandResetBtn = new LiquidTextButton(this);
+        islandResetBtn.setText("アイランドの位置をリセット");
+        islandResetBtn.setTextSize(14);
+        islandResetBtn.setAllCaps(false);
+        islandResetBtn.setTextColor(0xE6FFFFFF);
+        styleLiquid(islandResetBtn, false);
+        islandResetBtn.setOnClickListener(v -> {
+            Prefs.resetIslandLayout(this, coverScreen);
+            applyIslandLayout();
+            previewIslandLayout();
+            rebuildSettingsKeepingScroll();
+        });
+        LinearLayout.LayoutParams irLp = new LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.MATCH_PARENT, dp(42));
+        irLp.setMargins(0, dp(6), 0, 0);
+        sheetContent.addView(islandResetBtn, irLp);
 
         // おもろい機能
         sheetContent.addView(sectionLabel("おもろい機能"));
@@ -2675,6 +2767,43 @@ public class MainActivity extends Activity {
         } catch (Exception ignored) {}
         updateVolLabel();
         showVolumeOverlay();
+    }
+
+    /**
+     * 今の画面がカバー画面らしいか（ほぼ正方形の小さい画面）。
+     * アイランド位置・サイズを画面ごとに保存するための判定。
+     */
+    private boolean isCoverScreen() {
+        android.util.DisplayMetrics dm = getResources().getDisplayMetrics();
+        int w = dm.widthPixels, h = dm.heightPixels;
+        return w > 0 && w <= 900 && h <= w * 1.35f;
+    }
+
+    /** 保存済みのアイランド位置・サイズをアプリ内アイランドへ反映。 */
+    private void applyIslandLayout() {
+        if (island == null) return;
+        boolean cover = isCoverScreen();
+        island.setUiScale(Prefs.islandScalePct(this, cover) / 100f);
+        FrameLayout.LayoutParams lp =
+                (FrameLayout.LayoutParams) island.getLayoutParams();
+        if (lp == null) return;
+        lp.gravity = Gravity.TOP | Gravity.CENTER_HORIZONTAL;
+        lp.leftMargin = dp(Prefs.islandOffsetX(this, cover));
+        lp.topMargin = dp(8 + Prefs.islandOffsetY(this, cover));
+        island.setLayoutParams(lp);
+    }
+
+    /** 位置調節中のプレビュー（設定シートの上に出して拡大表示）。 */
+    private void previewIslandLayout() {
+        if (island == null) return;
+        if (root != null) root.bringChildToFront(island);
+        island.setVisibility(View.VISIBLE);
+        // オフ設定でも調節中は見えるよう直接表示する
+        island.setTrack(currentArt, currentTitle, currentArtist, playing,
+                displayedAccent != 0 ? displayedAccent : targetAccent());
+        island.showEvent("位置プレビュー", -1f);
+        handler.removeCallbacks(collapseIslandRunnable);
+        handler.postDelayed(collapseIslandRunnable, 3200);
     }
 
     /** 独自音量オーバーレイを表示し、1.6秒後にフェードアウトする。 */
