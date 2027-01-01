@@ -599,4 +599,25 @@ final class ShizukuHelper {
         exec(c, cmd, result -> cb.onResult(
                 "権限付与を実行しました: " + result));
     }
+
+    /**
+     * Shizuku常時オン補助の有効化（v5.2.4）。
+     * システム側のAOD/ambient表示設定を有効化し、自アプリへ
+     * WRITE_SECURE_SETTINGSを付与、電池最適化から除外する。
+     * Samsung AODそのものにアプリを表示できるわけではなく、
+     * 画面OFF時に減光画面で復帰する導線と組み合わせて近づけるもの。
+     * 無効化時はシステムAOD設定を勝手に戻さない（元から使っていた
+     * 可能性があるため）。すべて固定コマンド。
+     */
+    static void applyAodAssist(Context c, Callback cb) {
+        String pkg = "jp.flipmusicjp.app";
+        String cmd = "pm grant " + pkg
+                + " android.permission.WRITE_SECURE_SETTINGS; "
+                + "settings put secure doze_always_on 1; "
+                + "settings put secure doze_enabled 1; "
+                + "settings put system aod_mode 1; "
+                + "dumpsys deviceidle whitelist +" + pkg;
+        exec(c, cmd, result -> cb.onResult(
+                "常時オン補助を有効化しました: " + result));
+    }
 }

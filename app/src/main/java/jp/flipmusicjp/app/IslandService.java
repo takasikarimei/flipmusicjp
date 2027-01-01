@@ -148,8 +148,15 @@ public class IslandService extends Service {
                 WindowManager.LayoutParams.WRAP_CONTENT,
                 type,
                 WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE
-                        | WindowManager.LayoutParams.FLAG_LAYOUT_IN_SCREEN,
+                        | WindowManager.LayoutParams.FLAG_LAYOUT_IN_SCREEN
+                        // ステータスバー／インカメ領域まで上げられるように
+                        | WindowManager.LayoutParams.FLAG_LAYOUT_NO_LIMITS,
                 PixelFormat.TRANSLUCENT);
+        if (Build.VERSION.SDK_INT >= 28) {
+            islandLp.layoutInDisplayCutoutMode =
+                    WindowManager.LayoutParams
+                            .LAYOUT_IN_DISPLAY_CUTOUT_MODE_ALWAYS;
+        }
         islandLp.gravity = Gravity.TOP | Gravity.CENTER_HORIZONTAL;
         applyIslandLayout();
 
@@ -198,6 +205,7 @@ public class IslandService extends Service {
                 && dm.heightPixels <= dm.widthPixels * 1.35f;
         float density = dm.density;
         island.setUiScale(Prefs.islandScalePct(this, cover) / 100f);
+        island.setCameraPill(!cover && Prefs.islandCameraPill(this));
         islandLp.x = Math.round(Prefs.islandOffsetX(this, cover) * density);
         islandLp.y = Math.round(
                 (8 + Prefs.islandOffsetY(this, cover)) * density);

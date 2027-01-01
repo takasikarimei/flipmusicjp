@@ -140,6 +140,14 @@ final class Prefs {
     static boolean aodMode(Context c) { return getBool(c, "aod_mode", false); }
     static void setAodMode(Context c, boolean v) { putBool(c, "aod_mode", v); }
 
+    /**
+     * Shizuku常時オン補助（v5.2.4）。システムAOD設定の有効化と、
+     * 再生中に画面が消えたら減光画面で即時復帰する導線。
+     * Samsung AODそのものにアプリを表示するものではない。
+     */
+    static boolean aodShizuku(Context c) { return getBool(c, "aod_shizuku", false); }
+    static void setAodShizuku(Context c, boolean v) { putBool(c, "aod_shizuku", v); }
+
     /** 進行バーのスタイル: 0=ウェーブ 1=シンプル。 */
     static int progressStyle(Context c) { return getInt(c, "progress_style", 0); }
     static void setProgressStyle(Context c, int v) { putInt(c, "progress_style", v); }
@@ -233,8 +241,9 @@ final class Prefs {
     /**
      * アイランドの位置・サイズ調節（v5.2.1）。
      * カバー画面とメイン画面で最適位置が違うため画面ごとに保存する。
-     * 横位置: 中央からのずれdp（-160〜160）、縦位置: 上端からの追加dp
-     * （0〜400）、サイズ: 70〜140%。
+     * 横位置: 中央からのずれdp（-220〜220）、縦位置: 上端からの追加dp
+     * （-40〜400。負値でステータスバー／インカメ領域まで上げられる）、
+     * サイズ: 40〜140%（インカメを覆う程度まで小さくできる）。
      */
     private static String islandKey(boolean cover, String kind) {
         return "island_" + kind + (cover ? "_cover" : "_main");
@@ -243,24 +252,37 @@ final class Prefs {
         return getInt(c, islandKey(cover, "x"), 0);
     }
     static void setIslandOffsetX(Context c, boolean cover, int v) {
-        putInt(c, islandKey(cover, "x"), Math.max(-160, Math.min(160, v)));
+        putInt(c, islandKey(cover, "x"), Math.max(-220, Math.min(220, v)));
     }
     static int islandOffsetY(Context c, boolean cover) {
         return getInt(c, islandKey(cover, "y"), 0);
     }
     static void setIslandOffsetY(Context c, boolean cover, int v) {
-        putInt(c, islandKey(cover, "y"), Math.max(0, Math.min(400, v)));
+        putInt(c, islandKey(cover, "y"), Math.max(-40, Math.min(400, v)));
     }
     static int islandScalePct(Context c, boolean cover) {
         return getInt(c, islandKey(cover, "scale"), 100);
     }
     static void setIslandScalePct(Context c, boolean cover, int v) {
-        putInt(c, islandKey(cover, "scale"), Math.max(70, Math.min(140, v)));
+        putInt(c, islandKey(cover, "scale"), Math.max(40, Math.min(140, v)));
     }
     static void resetIslandLayout(Context c, boolean cover) {
         setIslandOffsetX(c, cover, 0);
         setIslandOffsetY(c, cover, 0);
         setIslandScalePct(c, cover, 100);
+        if (!cover) setIslandCameraPill(c, false);
+    }
+
+    /**
+     * インカメ位置プリセット（v5.2.4、メイン画面のみ）。
+     * ONのとき通常時ピルを小さく（カメラと一体化するサイズ）し、
+     * イベント時だけモーフィング拡大する。
+     */
+    static boolean islandCameraPill(Context c) {
+        return getBool(c, "island_camera_pill_main", false);
+    }
+    static void setIslandCameraPill(Context c, boolean v) {
+        putBool(c, "island_camera_pill_main", v);
     }
 
     /** シェイクで次の曲（既定OFF。誤爆防止のため明示ONのみ）。 */

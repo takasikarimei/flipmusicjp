@@ -73,11 +73,17 @@ public class AutoShowService extends Service implements SensorEventListener {
         @Override public void run() { maybeAutoShow(); }
     };
 
+    /** 常時オン補助で復帰させた時刻と、明示的に消された場合の抑制期限。 */
+    private long lastAodWakeAt = 0L;
+    private long aodWakeSuppressUntil = 0L;
+
     private final BroadcastReceiver screenReceiver = new BroadcastReceiver() {
         @Override public void onReceive(Context context, Intent intent) {
             if (intent == null) return;
             String action = intent.getAction();
-            if (Intent.ACTION_SCREEN_ON.equals(action)
+            if (Intent.ACTION_SCREEN_OFF.equals(action)) {
+                maybeAodWake();
+            } else if (Intent.ACTION_SCREEN_ON.equals(action)
                     || Intent.ACTION_USER_PRESENT.equals(action)) {
                 // 点灯直後はヒンジ角度・セッション状態が安定しないので少し待つ。
                 // SCREEN_ONとUSER_PRESENTが連続しても判定は1回だけ。
@@ -118,6 +124,7 @@ public class AutoShowService extends Service implements SensorEventListener {
         }
 
         IntentFilter filter = new IntentFilter();
+        filter.addAction(Intent.ACTION_SCREEN_OFF);
         filter.addAction(Intent.ACTION_SCREEN_ON);
         filter.addAction(Intent.ACTION_USER_PRESENT);
         try {
@@ -159,7 +166,7 @@ public class AutoShowService extends Service implements SensorEventListener {
             stopSelf();
             return START_NOT_STICKY;
         }
-        if (!Prefs.autoShow(this)) {
+        if (!Prefs.autoShow(this) && !Prefs.aodShizuku(this)) {
             stopSelf();
             return START_NOT_STICKY;
         }
@@ -227,12 +234,42 @@ public class AutoShowService extends Service implements SensorEventListener {
         launchMain();
     }
 
-    private void launchMain() {
+    /**
+     * Shizuku常時オン補助: 再生中に画面が消えたら、減光画面
+     * （常時オン風）で即時復帰させる。復帰直後にまた消された場合は
+     * ユーザーが明示的に消したとみなし、10分間は復帰させない。
+     */
+    private void maybeAodWake() {
+        if (!Prefs.aodShizuku(this) || !Prefs.aodMode(this)) return;
+        long now = System.currentTimeMillis();
+        if (now - lastAodWakeAt < 15_000L) {
+            aodWakeSuppressUntil = now + 10 * 60_000L;
+            return;
+        }
+        if (now < aodWakeSuppressUntil) return;
+        if (!MediaSessions.isAnythingPlaying(this)) return;
+        handler.postDelayed(() -> {
+            if (!Prefs.aodShizuku(this) || !Prefs.aodMode(this)) return;
+            try {
+                android.os.PowerManager pm = (android.os.PowerManager)
+                        getSystemService(Context.POWER_SERVICE);
+                if (pm != null && pm.isInteractive()) return; // 既に点灯
+            } catch (Exception ignored) {}
+            if (!MediaSessions.isAnythingPlaying(this)) return;
+            lastAodWakeAt = System.currentTimeMillis();
+            launchMain(true);
+        }, 900L);
+    }
+
+    private void launchMain() { launchMain(false); }
+
+    private void launchMain(boolean aodWake) {
         Intent i = new Intent(this, MainActivity.class);
         i.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK
                 | Intent.FLAG_ACTIVITY_CLEAR_TOP
                 | Intent.FLAG_ACTIVITY_SINGLE_TOP);
         i.putExtra(MainActivity.EXTRA_AUTO_SHOW, true);
+        if (aodWake) i.putExtra(MainActivity.EXTRA_AOD_WAKE, true);
         lastLaunchAt = System.currentTimeMillis();
 
         // 閉じているときはカバー側ディスプレイへの起動を試みる

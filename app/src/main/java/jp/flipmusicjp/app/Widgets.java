@@ -1049,6 +1049,9 @@ final class LiquidTextButton extends Button {
         this.backdrop = backdrop;
         this.accent = accent;
         this.selectedChip = selectedChip;
+        // 選択中は下地（ジャケット連動色で染まるガラス）ではなく
+        // 実際に塗るアクセント色から文字色を決める（黒文字化の防止）
+        if (selectedChip) setTextColor(Appearance.onColor(accent));
         invalidate();
     }
 
@@ -1086,6 +1089,18 @@ final class LiquidTextButton extends Button {
             Glass.draw(canvas, this, b, radius, backdrop,
                     selectedChip ? accent : 0, selectedChip, pressedVisual,
                     glassStyle, pressFx, pressFy);
+            // 文字コントラスト確保: ガラスの輝度適応ティントは
+            // ジャケットの明暗で反転するため、そのままでは暗いシート上で
+            // 文字が沈む。選択中はアクセントをほぼ不透明に塗り、
+            // 未選択は暗いベールを重ねて白文字を読めるようにする
+            Paint veil = new Paint(Paint.ANTI_ALIAS_FLAG);
+            veil.setStyle(Paint.Style.FILL);
+            veil.setColor(selectedChip
+                    ? Appearance.withAlpha(accent, 0xE6)
+                    : (pressedVisual ? 0x66000000 : 0x4D000000));
+            RectF inner = new RectF(b);
+            inner.inset(1f * dp, 1f * dp);
+            canvas.drawPath(Glass.shapePath(inner, radius), veil);
             if (selectedChip) {
                 Paint p = new Paint(Paint.ANTI_ALIAS_FLAG);
                 p.setStyle(Paint.Style.STROKE);
@@ -1129,7 +1144,8 @@ final class IslandView extends View {
     private float morph = 0f; // 0=小型 1=展開
     private android.animation.ValueAnimator morphAnim;
     private float level = 0f;
-    private float uiScale = 1f; // サイズ調節（0.7〜1.4）
+    private float uiScale = 1f; // サイズ調節（0.4〜1.4）
+    private boolean cameraPill = false; // インカメ位置: 通常時は小さく一体化
     private long downMs = 0L;
     private float downX = 0f;
 
@@ -1140,8 +1156,17 @@ final class IslandView extends View {
 
     void setListener(Listener l) { listener = l; }
 
+    /** インカメ位置プリセット用: 通常時ピルを小さくする（メイン画面のみ）。 */
+    void setCameraPill(boolean v) {
+        if (cameraPill != v) {
+            cameraPill = v;
+            requestLayout();
+            invalidate();
+        }
+    }
+
     void setUiScale(float scale) {
-        float ns = Math.max(0.7f, Math.min(1.4f, scale));
+        float ns = Math.max(0.4f, Math.min(1.4f, scale));
         if (Math.abs(ns - uiScale) > 0.001f) {
             uiScale = ns;
             requestLayout();
@@ -1202,10 +1227,13 @@ final class IslandView extends View {
     @Override protected void onMeasure(int wSpec, int hSpec) {
         float dp = getResources().getDisplayMetrics().density * uiScale;
         int maxW = MeasureSpec.getSize(wSpec);
-        float smallW = Math.min(maxW, 168f * dp);
+        // インカメ位置では通常時をカメラを覆う程度の小さいピルにし、
+        // イベント時だけ大きくモーフィング拡大する
+        float smallW = Math.min(maxW, (cameraPill ? 118f : 168f) * dp);
         float bigW = Math.min(maxW, 320f * dp);
         float w = smallW + (bigW - smallW) * Math.min(1f, morph);
-        float h = (38f + 30f * Math.min(1f, morph)) * dp;
+        float smallH = cameraPill ? 32f : 38f;
+        float h = (smallH + (68f - smallH) * Math.min(1f, morph)) * dp;
         setMeasuredDimension(Math.round(w), Math.round(h));
     }
 
@@ -1276,7 +1304,7 @@ final class IslandView extends View {
 
         float cy = h / 2f;
         // ミニジャケット
-        float thumb = (26f + 14f * m) * dp;
+        float thumb = (cameraPill ? 20f + 20f * m : 26f + 14f * m) * dp;
         float tx = 7f * dp;
         RectF thumbRect = new RectF(tx, cy - thumb / 2f, tx + thumb, cy + thumb / 2f);
         if (art != null && !art.isRecycled()) {
@@ -1331,7 +1359,7 @@ final class IslandView extends View {
             // 小型: 曲名の一部＋ミニ波形
             paint.setColor(Color.WHITE);
             paint.setTextSize(12f * dp);
-            float waveW = 34f * dp;
+            float waveW = (cameraPill ? 24f : 34f) * dp;
             canvas.drawText(ellipsize(title, paint,
                     Math.max(0, textMaxW - waveW)), textX, cy + 4f * dp, paint);
             drawMiniWave(canvas, w - waveW - 10f * dp, cy, waveW, dp);

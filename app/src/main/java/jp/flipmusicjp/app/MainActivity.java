@@ -79,6 +79,7 @@ import java.util.Locale;
  */
 public class MainActivity extends Activity {
     static final String EXTRA_AUTO_SHOW = "auto_show";
+    static final String EXTRA_AOD_WAKE = "aod_wake";
     private static volatile boolean foreground = false;
     private static volatile boolean settingsOpen = false;
 
@@ -126,6 +127,8 @@ public class MainActivity extends Activity {
     private FrameLayout modeOverlay;
     private int modeSelection = 0;
     private int insetL = 0, insetT = 0, insetR = 0, insetB = 0;
+    /** インカメ（表示カットアウト）の矩形。インカメ位置プリセット用。 */
+    private android.graphics.Rect cutoutRect = null;
     private int lastW = 0, lastH = 0;
     private Bitmap currentArt = null;
     private final GlassBackdrop glassBackdrop = new GlassBackdrop();
@@ -427,7 +430,7 @@ public class MainActivity extends Activity {
         topRow = new LinearLayout(this);
         topRow.setOrientation(LinearLayout.HORIZONTAL);
         topRow.setGravity(Gravity.CENTER_VERTICAL);
-        sourceLabel = tv("このデバイス", 13, 0xCCFFFFFF, false);
+        sourceLabel = tv("このデバイス", 13, 0xE6FFFFFF, false);
         sourceLabel.setGravity(Gravity.LEFT | Gravity.CENTER_VERTICAL);
         sourceLabel.setSingleLine(true);
         sourceLabel.setEllipsize(TextUtils.TruncateAt.END);
@@ -476,7 +479,7 @@ public class MainActivity extends Activity {
         title.setOnLongClickListener(v -> { shareNowPlaying(); return true; });
         content.addView(title);
 
-        artist = tv("", 15, 0xD9FFFFFF, false);
+        artist = tv("", 15, 0xE6FFFFFF, false);
         artist.setSingleLine(true);
         artist.setEllipsize(TextUtils.TruncateAt.MARQUEE);
         artist.setMarqueeRepeatLimit(-1);
@@ -527,10 +530,10 @@ public class MainActivity extends Activity {
                 LinearLayout.LayoutParams.MATCH_PARENT, dp(46)));
         LinearLayout timeRow = new LinearLayout(this);
         timeRow.setOrientation(LinearLayout.HORIZONTAL);
-        elapsed = tv("0:00", 12, 0x99FFFFFF, false);
+        elapsed = tv("0:00", 12, 0xB3FFFFFF, false);
         elapsed.setGravity(Gravity.LEFT);
         elapsed.setFontFeatureSettings("tnum");
-        total = tv("0:00", 12, 0x99FFFFFF, false);
+        total = tv("0:00", 12, 0xB3FFFFFF, false);
         total.setGravity(Gravity.RIGHT);
         total.setFontFeatureSettings("tnum");
         timeRow.addView(elapsed, new LinearLayout.LayoutParams(0,
@@ -696,6 +699,7 @@ public class MainActivity extends Activity {
             }
             if (Build.VERSION.SDK_INT >= 28 && insets.getDisplayCutout() != null) {
                 android.view.DisplayCutout cut = insets.getDisplayCutout();
+                cutoutRect = pickTopCutout(cut);
                 insetL = Math.max(insetL, cut.getSafeInsetLeft());
                 insetT = Math.max(insetT, cut.getSafeInsetTop());
                 insetR = Math.max(insetR, cut.getSafeInsetRight());
@@ -1207,14 +1211,14 @@ public class MainActivity extends Activity {
         if (liquid) {
             GradientDrawable well = new GradientDrawable(
                     GradientDrawable.Orientation.TOP_BOTTOM,
-                    new int[]{0x40000000, 0x59000000});
+                    new int[]{0x59000000, 0x73000000});
             well.setCornerRadius(dp(18));
             well.setStroke(Math.max(1, dp(1)), 0x2EFFFFFF);
             title.setBackground(well);
             title.setPadding(dp(14), dp(6), dp(14), dp(0));
             GradientDrawable well2 = new GradientDrawable(
                     GradientDrawable.Orientation.TOP_BOTTOM,
-                    new int[]{0x59000000, 0x40000000});
+                    new int[]{0x73000000, 0x59000000});
             well2.setCornerRadii(new float[]{0, 0, 0, 0,
                     dp(18), dp(18), dp(18), dp(18)});
             well2.setStroke(Math.max(1, dp(1)), 0x1FFFFFFF);
@@ -1724,7 +1728,7 @@ public class MainActivity extends Activity {
     }
 
     private TextView sectionLabel(String s) {
-        TextView t = tv(s, 12, 0x99FFFFFF, true);
+        TextView t = tv(s, 12, 0xB3FFFFFF, true);
         t.setGravity(Gravity.LEFT);
         t.setLetterSpacing(0.12f);
         LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(
@@ -1871,7 +1875,7 @@ public class MainActivity extends Activity {
         }
         if (entries.isEmpty()) {
             TextView none = tv("まだ履歴がありません。曲を再生するとここに残ります。",
-                    12, 0x80FFFFFF, false);
+                    12, 0xA6FFFFFF, false);
             none.setGravity(Gravity.LEFT);
             parent.addView(none);
             return;
@@ -1937,7 +1941,7 @@ public class MainActivity extends Activity {
         cLp.setMargins(0, dp(8), 0, 0);
         parent.addView(clearBtn, cLp);
         TextView histNote = tv("履歴はこの端末の中だけに保存されます。",
-                11, 0x80FFFFFF, false);
+                11, 0xA6FFFFFF, false);
         histNote.setGravity(Gravity.LEFT);
         parent.addView(histNote);
     }
@@ -1960,7 +1964,7 @@ public class MainActivity extends Activity {
                 });
         TextView modeNote = tv("Flip4以前は小さいカバー画面（1.9インチ）向けの"
                 + "コンパクトレイアウトになります。",
-                11, 0x80FFFFFF, false);
+                11, 0xA6FFFFFF, false);
         modeNote.setGravity(Gravity.LEFT);
         sheetContent.addView(modeNote);
 
@@ -2017,7 +2021,7 @@ public class MainActivity extends Activity {
                         ? "曲のジャケットから色を自動で合わせます（色味の薄いジャケットでは"
                                 + "手動色のまま）。下の色を選ぶと連動はOFFになります。"
                         : "テーマ既定に戻すにはテーマを選び直してください",
-                11, 0x80FFFFFF, false);
+                11, 0xA6FFFFFF, false);
         accentNote.setGravity(Gravity.LEFT);
         sheetContent.addView(accentNote);
 
@@ -2043,7 +2047,7 @@ public class MainActivity extends Activity {
         TextView btnStyleNote = tv("リキッドは液体ガラス風の質感です。中心はほぼ等倍で、"
                 + "縁だけが強く屈折し、下地の明るさでガラスの色が反転します。"
                 + "進行バー・音量オーバーレイ・設定シートも同じ素材にそろいます。",
-                11, 0x80FFFFFF, false);
+                11, 0xA6FFFFFF, false);
         btnStyleNote.setGravity(Gravity.LEFT);
         sheetContent.addView(btnStyleNote);
         sheetContent.addView(sectionLabel("ボタンの形"));
@@ -2126,7 +2130,7 @@ public class MainActivity extends Activity {
                     + "実音声モードでも、端末によっては波形が取れず"
                     + "シミュレーションになることがあります。";
         }
-        TextView vizNote = tv(vizState, 11, 0x80FFFFFF, false);
+        TextView vizNote = tv(vizState, 11, 0xA6FFFFFF, false);
         vizNote.setGravity(Gravity.LEFT);
         sheetContent.addView(vizNote);
 
@@ -2139,9 +2143,50 @@ public class MainActivity extends Activity {
         TextView aodNote = tv("SamsungのAODそのものではありません（他社アプリはAODに出せないため）。"
                 + "この画面を表示中、無操作で暗くなり、焼き付き対策に表示位置が少しずつずれます。"
                 + "タッチで元に戻ります。電池消費は増えます。",
-                11, 0x80FFFFFF, false);
+                11, 0xA6FFFFFF, false);
         aodNote.setGravity(Gravity.LEFT);
         sheetContent.addView(aodNote);
+        addToggle(sheetContent, "Shizukuで常時オンを補助",
+                Prefs.aodShizuku(this), c -> {
+                    Prefs.setAodShizuku(this, c);
+                    if (c) {
+                        if (!Prefs.aodMode(this)) {
+                            Prefs.setAodMode(this, true);
+                            resetAodIdleTimer();
+                        }
+                        AutoShowService.start(this);
+                        if (ShizukuHelper.isGranted(this)) {
+                            ShizukuHelper.applyAodAssist(this, msg -> {
+                                toast(msg);
+                                rebuildSettingsKeepingScroll();
+                            });
+                        } else {
+                            toast("Shizukuの許可が必要です");
+                            ShizukuHelper.requestPermission(this, msg -> {
+                                if (ShizukuHelper.isGranted(this)) {
+                                    ShizukuHelper.applyAodAssist(this,
+                                            m2 -> toast(m2));
+                                } else {
+                                    toast(msg);
+                                }
+                                rebuildSettingsKeepingScroll();
+                            });
+                        }
+                    } else {
+                        toast("常時オン補助をOFFにしました"
+                                + "（システムAOD設定は戻しません）");
+                    }
+                    rebuildSettingsKeepingScroll();
+                });
+        TextView aodShizukuNote = tv("Shizuku許可済みのときだけ、システムの"
+                + "AOD／ambient表示設定を有効化し、再生中に画面が消えたら"
+                + "減光画面（時刻・曲名・バッテリー）で即時復帰します。"
+                + "Samsung AODそのものにこのアプリを表示するものではなく、"
+                + "カバー画面のAODにも曲情報は出せません。復帰直後に電源で"
+                + "消すと10分間は復帰しません。電池消費は増えます。",
+                11, 0xA6FFFFFF, false);
+        aodShizukuNote.setGravity(Gravity.LEFT);
+        sheetContent.addView(aodShizukuNote);
 
         // スリープタイマー
         sheetContent.addView(sectionLabel("スリープタイマー"));
@@ -2166,7 +2211,7 @@ public class MainActivity extends Activity {
                                 + "分で再生を一時停止します。"
                         : "設定した時間が過ぎると再生を一時停止します"
                                 + "（画面を消していても動作します）。",
-                11, 0x80FFFFFF, false);
+                11, 0xA6FFFFFF, false);
         sleepNote.setGravity(Gravity.LEFT);
         sheetContent.addView(sleepNote);
 
@@ -2177,7 +2222,7 @@ public class MainActivity extends Activity {
         });
         TextView gestureNote = tv("ジャケット面を左スワイプで次の曲、右スワイプで前の曲、"
                 + "上下スワイプで音量、ダブルタップで再生／一時停止。",
-                11, 0x80FFFFFF, false);
+                11, 0xA6FFFFFF, false);
         gestureNote.setGravity(Gravity.LEFT);
         sheetContent.addView(gestureNote);
         addToggle(sheetContent, "触覚フィードバック", Prefs.haptics(this), c -> {
@@ -2215,7 +2260,7 @@ public class MainActivity extends Activity {
                 LinearLayout.LayoutParams.MATCH_PARENT, dp(46)));
         TextView repeatNote = tv("リピートは再生アプリ側が対応している場合のみ動作します。"
                 + "曲名の長押しでもナウプレを共有できます。",
-                11, 0x80FFFFFF, false);
+                11, 0xA6FFFFFF, false);
         repeatNote.setGravity(Gravity.LEFT);
         sheetContent.addView(repeatNote);
 
@@ -2248,7 +2293,7 @@ public class MainActivity extends Activity {
                 + "操作できます。「常時表示」は他アプリの上にも出すため"
                 + "「他のアプリの上に表示」の許可が必要です（有効化したときだけ"
                 + "要求します）。カバー画面ではOne UIの制限で出ない場合があります。",
-                11, 0x80FFFFFF, false);
+                11, 0xA6FFFFFF, false);
         islandNote.setGravity(Gravity.LEFT);
         sheetContent.addView(islandNote);
         // アイランド位置・サイズ調節（今の画面用に保存。動かすとプレビュー）
@@ -2262,19 +2307,42 @@ public class MainActivity extends Activity {
                 LinearLayout.LayoutParams.WRAP_CONTENT);
         iplLp.setMargins(0, dp(10), 0, 0);
         sheetContent.addView(islandPosLabel, iplLp);
-        addSliderRow(sheetContent, "横位置", -160, 160,
+        // インカメ位置プリセット（メイン画面のみ。カバー画面では案内のみ）
+        LiquidTextButton cameraPresetBtn = new LiquidTextButton(this);
+        cameraPresetBtn.setText("インカメ位置に合わせる");
+        cameraPresetBtn.setTextSize(14);
+        cameraPresetBtn.setAllCaps(false);
+        cameraPresetBtn.setTextColor(0xE6FFFFFF);
+        styleLiquid(cameraPresetBtn, !coverScreen
+                && Prefs.islandCameraPill(this));
+        cameraPresetBtn.setOnClickListener(v -> applyCameraPreset());
+        LinearLayout.LayoutParams cpLp = new LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.MATCH_PARENT, dp(42));
+        cpLp.setMargins(0, dp(6), 0, 0);
+        sheetContent.addView(cameraPresetBtn, cpLp);
+        TextView cameraNote = tv("メイン画面のフロントカメラ位置を検出して、"
+                + "通常時のピルがカメラに重なるよう自動で合わせます。"
+                + "検出できない端末ではスライダーで手動で合わせてください"
+                + "（縦位置をマイナスにするとステータスバー領域まで"
+                + "上げられます）。常時表示ではステータスバーの上に"
+                + "重ねて表示しますが、端末やOne UIによっては"
+                + "ステータスバー領域のタップが効かない場合があります。",
+                11, 0xA6FFFFFF, false);
+        cameraNote.setGravity(Gravity.LEFT);
+        sheetContent.addView(cameraNote);
+        addSliderRow(sheetContent, "横位置", -220, 220,
                 Prefs.islandOffsetX(this, coverScreen), "", v -> {
                     Prefs.setIslandOffsetX(this, coverScreen, v);
                     applyIslandLayout();
                     previewIslandLayout();
                 });
-        addSliderRow(sheetContent, "縦位置", 0, 400,
+        addSliderRow(sheetContent, "縦位置", -40, 400,
                 Prefs.islandOffsetY(this, coverScreen), "", v -> {
                     Prefs.setIslandOffsetY(this, coverScreen, v);
                     applyIslandLayout();
                     previewIslandLayout();
                 });
-        addSliderRow(sheetContent, "サイズ", 70, 140,
+        addSliderRow(sheetContent, "サイズ", 40, 140,
                 Prefs.islandScalePct(this, coverScreen), "%", v -> {
                     Prefs.setIslandScalePct(this, coverScreen, v);
                     applyIslandLayout();
@@ -2316,7 +2384,7 @@ public class MainActivity extends Activity {
         TextView funNote = tv("シェイクは誤爆防止のため強く2回振ったときだけ"
                 + "反応し、アプリ表示中のみ有効です。フェードアウトは終了30秒前から"
                 + "音量を下げ、停止後に元の音量へ戻します（表示中のみ）。",
-                11, 0x80FFFFFF, false);
+                11, 0xA6FFFFFF, false);
         funNote.setGravity(Gravity.LEFT);
         sheetContent.addView(funNote);
 
@@ -2371,7 +2439,7 @@ public class MainActivity extends Activity {
                 + "シェル権限でカバー画面へ直接起動したり、通知アクセス等の"
                 + "権限付与を簡略化できます。無くても従来どおり使えます。"
                 + "One UIの制限でカバー画面に出ない場合があります（実機未確認）。",
-                11, 0x80FFFFFF, false);
+                11, 0xA6FFFFFF, false);
         shizukuNote.setGravity(Gravity.LEFT);
         sheetContent.addView(shizukuNote);
 
@@ -2484,7 +2552,15 @@ public class MainActivity extends Activity {
         // （開いた状態でのShizuku起動テストに使う）
         ShizukuHelper.rememberCoverDisplayIfCurrent(this, isCoverScreen());
         applyAppearance();
-        if (Prefs.autoShow(this)) AutoShowService.start(this);
+        if (Prefs.autoShow(this) || Prefs.aodShizuku(this)) {
+            AutoShowService.start(this);
+        }
+        // Shizuku常時オン補助で復帰した場合は即座に減光画面へ
+        if (getIntent() != null
+                && getIntent().getBooleanExtra(EXTRA_AOD_WAKE, false)) {
+            getIntent().removeExtra(EXTRA_AOD_WAKE);
+            handler.postDelayed(this::enterAodDim, 350L);
+        }
         if (sheet != null && sheet.getVisibility() == View.VISIBLE) {
             refreshSettingsUi();
         }
@@ -2842,13 +2918,89 @@ public class MainActivity extends Activity {
         if (island == null) return;
         boolean cover = isCoverScreen();
         island.setUiScale(Prefs.islandScalePct(this, cover) / 100f);
+        island.setCameraPill(!cover && Prefs.islandCameraPill(this));
         FrameLayout.LayoutParams lp =
                 (FrameLayout.LayoutParams) island.getLayoutParams();
         if (lp == null) return;
         lp.gravity = Gravity.TOP | Gravity.CENTER_HORIZONTAL;
-        lp.leftMargin = dp(Prefs.islandOffsetX(this, cover));
+        // 横ずれはmarginではなくtranslationで（中央寄せの計算に
+        // 引きずられず、指定dpぶん正確にずらすため）
+        lp.leftMargin = 0;
         lp.topMargin = dp(8 + Prefs.islandOffsetY(this, cover));
         island.setLayoutParams(lp);
+        island.setTranslationX(dp(Prefs.islandOffsetX(this, cover)));
+    }
+
+    /** カットアウト矩形群から画面上部のインカメらしいものを選ぶ。 */
+    private android.graphics.Rect pickTopCutout(
+            android.view.DisplayCutout cut) {
+        if (cut == null || Build.VERSION.SDK_INT < 28) return null;
+        android.graphics.Rect best = null;
+        for (android.graphics.Rect r : cut.getBoundingRects()) {
+            if (r == null || r.width() <= 0 || r.height() <= 0) continue;
+            // 上端付近にあるものだけ（下部や側面の切り欠きは除外）
+            if (r.top > dp(80)) continue;
+            if (best == null || r.top < best.top) best = new android.graphics.Rect(r);
+        }
+        return best;
+    }
+
+    /** インカメ位置を検出する。取れなければnull。 */
+    private android.graphics.Rect detectCameraRect() {
+        if (cutoutRect != null) return cutoutRect;
+        try {
+            if (Build.VERSION.SDK_INT >= 28) {
+                WindowInsets wi = getWindow().getDecorView()
+                        .getRootWindowInsets();
+                if (wi != null) {
+                    android.graphics.Rect r = pickTopCutout(wi.getDisplayCutout());
+                    if (r != null) { cutoutRect = r; return r; }
+                }
+            }
+            if (Build.VERSION.SDK_INT >= 30) {
+                WindowManager wm = (WindowManager)
+                        getSystemService(Context.WINDOW_SERVICE);
+                if (wm != null) {
+                    WindowInsets wi = wm.getCurrentWindowMetrics()
+                            .getWindowInsets();
+                    android.graphics.Rect r = pickTopCutout(wi.getDisplayCutout());
+                    if (r != null) { cutoutRect = r; return r; }
+                }
+            }
+        } catch (Exception ignored) {}
+        return null;
+    }
+
+    /**
+     * インカメ位置プリセット（メイン画面のみ）。
+     * アイランド中心がフロントカメラ中心に合うよう位置を自動設定し、
+     * 通常時ピルを小さくしてカメラと一体化させる。
+     */
+    private void applyCameraPreset() {
+        if (isCoverScreen()) {
+            toast("インカメ位置はメイン画面で設定してください");
+            return;
+        }
+        android.graphics.Rect r = detectCameraRect();
+        if (r == null) {
+            toast("インカメ位置を検出できませんでした。"
+                    + "スライダーで手動で合わせてください");
+            return;
+        }
+        android.util.DisplayMetrics dm = getResources().getDisplayMetrics();
+        float density = dm.density;
+        int scalePct = 90;
+        float smallHdp = 32f * scalePct / 100f; // cameraPill時の通常時高さ
+        int offsetX = Math.round((r.centerX() - dm.widthPixels / 2f) / density);
+        int offsetY = Math.round(r.centerY() / density - smallHdp / 2f - 8f);
+        Prefs.setIslandScalePct(this, false, scalePct);
+        Prefs.setIslandOffsetX(this, false, offsetX);
+        Prefs.setIslandOffsetY(this, false, offsetY);
+        Prefs.setIslandCameraPill(this, true);
+        applyIslandLayout();
+        previewIslandLayout();
+        toast("インカメ位置に合わせました");
+        rebuildSettingsKeepingScroll();
     }
 
     /** 位置調節中のプレビュー（設定シートの上に出して拡大表示）。 */

@@ -9,6 +9,9 @@
     <uses-permission android:name="android.permission.RECEIVE_BOOT_COMPLETED"/>
     <!-- Shizuku連携（任意。有効化したときだけ使う） -->
     <uses-permission android:name="moe.shizuku.manager.permission.API_V23"/>
+    <!-- Shizuku常時オン補助でシステムAOD設定を書くため（Shizuku経由で付与。
+         通常インストールでは付与されず、有効化したときだけ使う） -->
+    <uses-permission android:name="android.permission.WRITE_SECURE_SETTINGS"/>
     <uses-permission android:name="android.permission.VIBRATE"/>
     <!-- アプリ内アップデート（GitHub Releases確認・APKダウンロード／インストール）用 -->
     <!-- オーディオビジュアライザーの実音声モード用（設定でONにしたときだけ要求。
