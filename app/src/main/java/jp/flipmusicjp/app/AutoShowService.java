@@ -37,7 +37,7 @@ public class AutoShowService extends Service implements SensorEventListener {
     private static final String CHANNEL_ID = "auto_show";
     private static final int NOTIF_ID = 1001;
     private static final long COOLDOWN_MS = 30_000L;
-    private static final long LAUNCH_DEBOUNCE_MS = 5_000L;
+    private static final long LAUNCH_DEBOUNCE_MS = 2_500L;
     private static final float FOLDED_MAX_ANGLE = 45f;
 
     private final Handler handler = new Handler(Looper.getMainLooper());
@@ -45,6 +45,19 @@ public class AutoShowService extends Service implements SensorEventListener {
     private Sensor hingeSensor;
     /** ヒンジ角度。未取得ならNaN。 */
     private volatile float hingeAngle = Float.NaN;
+    private float prevHingeAngle = Float.NaN;
+    private DisplayManager displayManager;
+    private final DisplayManager.DisplayListener displayListener =
+            new DisplayManager.DisplayListener() {
+                @Override public void onDisplayAdded(int displayId) {}
+                @Override public void onDisplayRemoved(int displayId) {}
+                @Override public void onDisplayChanged(int displayId) {
+                    // カバー画面が点灯した瞬間に即判定（点灯イベント待ちを短縮）
+                    if (displayId != Display.DEFAULT_DISPLAY) {
+                        scheduleAutoShowChecks();
+                    }
+                }
+            };
     private long lastLaunchAt = 0L;
     private boolean receiverRegistered = false;
     private boolean foregroundFailed = false;
@@ -73,6 +86,15 @@ public class AutoShowService extends Service implements SensorEventListener {
         @Override public void run() { maybeAutoShow(); }
     };
 
+    /** 即時＋250/600/1200ms後の再判定（起動できたらデバウンスで止まる）。 */
+    private void scheduleAutoShowChecks() {
+        handler.removeCallbacks(autoShowCheck);
+        handler.post(autoShowCheck);
+        handler.postDelayed(autoShowCheck, 250L);
+        handler.postDelayed(autoShowCheck, 600L);
+        handler.postDelayed(autoShowCheck, 1200L);
+    }
+
     /** 常時オン補助で復帰させた時刻と、明示的に消された場合の抑制期限。 */
     private long lastAodWakeAt = 0L;
     private long aodWakeSuppressUntil = 0L;
@@ -85,10 +107,9 @@ public class AutoShowService extends Service implements SensorEventListener {
                 maybeAodWake();
             } else if (Intent.ACTION_SCREEN_ON.equals(action)
                     || Intent.ACTION_USER_PRESENT.equals(action)) {
-                // 点灯直後はヒンジ角度・セッション状態が安定しないので少し待つ。
-                // SCREEN_ONとUSER_PRESENTが連続しても判定は1回だけ。
-                handler.removeCallbacks(autoShowCheck);
-                handler.postDelayed(autoShowCheck, 600L);
+                // 点灯したら即判定し、角度・表示状態が安定するまで
+                // 短い間隔で数回だけ再判定する（従来は600ms待っていた）
+                scheduleAutoShowChecks();
             }
         }
     };
@@ -138,9 +159,18 @@ public class AutoShowService extends Service implements SensorEventListener {
             if (sensorManager != null && Build.VERSION.SDK_INT >= 30) {
                 hingeSensor = sensorManager.getDefaultSensor(Sensor.TYPE_HINGE_ANGLE);
                 if (hingeSensor != null) {
+                    // 閉じ始めを早く掴むためUIより速い間隔で購読する
                     sensorManager.registerListener(this, hingeSensor,
-                            SensorManager.SENSOR_DELAY_UI);
+                            SensorManager.SENSOR_DELAY_GAME);
                 }
+            }
+        } catch (Exception ignored) {}
+
+        try {
+            displayManager = (DisplayManager)
+                    getSystemService(Context.DISPLAY_SERVICE);
+            if (displayManager != null) {
+                displayManager.registerDisplayListener(displayListener, handler);
             }
         } catch (Exception ignored) {}
 
@@ -182,6 +212,11 @@ public class AutoShowService extends Service implements SensorEventListener {
         if (sensorManager != null) {
             try { sensorManager.unregisterListener(this); } catch (Exception ignored) {}
         }
+        if (displayManager != null) {
+            try { displayManager.unregisterDisplayListener(displayListener); }
+            catch (Exception ignored) {}
+            displayManager = null;
+        }
         try {
             MediaSessionManager msm = (MediaSessionManager)
                     getSystemService(Context.MEDIA_SESSION_SERVICE);
@@ -200,8 +235,17 @@ public class AutoShowService extends Service implements SensorEventListener {
     // ---------- ヒンジ角度 ----------
     @Override public void onSensorChanged(SensorEvent event) {
         if (event.values != null && event.values.length > 0) {
-            hingeAngle = event.values[0];
-            Displays.noteHingeAngle(hingeAngle);
+            float angle = event.values[0];
+            hingeAngle = angle;
+            Displays.noteHingeAngle(angle);
+            // 閉じる動きで折りたたみ域（50度以下）へ入った瞬間に先回り判定。
+            // カバー画面の点灯を待たずに判定を始め、点灯次第すぐ起動できる。
+            // 開いている状態への誤発動は角度条件で防ぐ。
+            if (!Float.isNaN(prevHingeAngle)
+                    && prevHingeAngle > 50f && angle <= 50f) {
+                scheduleAutoShowChecks();
+            }
+            prevHingeAngle = angle;
         }
     }
 
@@ -213,7 +257,10 @@ public class AutoShowService extends Service implements SensorEventListener {
         try {
             android.os.PowerManager pm = (android.os.PowerManager)
                     getSystemService(Context.POWER_SERVICE);
-            if (pm != null && !pm.isInteractive()) return;
+            // 画面が完全に消えているときは起こさない（ポケット内での暴発防止）。
+            // ただしカバー画面が点灯していれば即起動する
+            if (pm != null && !pm.isInteractive()
+                    && findCoverDisplayId() == null) return;
         } catch (Exception ignored) {}
         if (MainActivity.isForeground()) return;
         long now = System.currentTimeMillis();

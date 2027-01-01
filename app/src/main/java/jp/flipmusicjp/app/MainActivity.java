@@ -2948,6 +2948,9 @@ public class MainActivity extends Activity {
      */
     private void animateEntrance() {
         if (aodDimmed || content == null) return;
+        // 自動表示で開いたときは即座に見せたいので入場モーションはしない
+        if (getIntent() != null
+                && getIntent().getBooleanExtra(EXTRA_AUTO_SHOW, false)) return;
         if (sheet != null && sheet.getVisibility() == View.VISIBLE) return;
         View[] views = {topRow, title, artist, visualizer, seekBox,
                 transportRow, volumeRow};
