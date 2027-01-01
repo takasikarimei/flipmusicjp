@@ -220,20 +220,24 @@ final class Glass {
         // 暗いジャケットでは明るいガラス。中間グレーの固定ティントは使わない
         float lum = bd != null ? bd.artLuminance : 0.2f;
         if (!drewArt) lum = 0.15f;
+        // ティントは薄くして透明感を出す（濃いと滲んで見える）
         if (lum > 0.55f) {
-            p.setColor(pressed ? 0x4D000000 : 0x66000000);
+            p.setColor(pressed ? 0x33000000 : 0x47000000);
             canvas.drawRect(b, p);
         } else if (lum > 0.38f) {
-            p.setColor(pressed ? 0x33000000 : 0x4D000000);
+            p.setColor(pressed ? 0x1F000000 : 0x33000000);
             canvas.drawRect(b, p);
         } else {
-            p.setColor(0x1FFFFFFF);
+            p.setColor(0x14FFFFFF);
             canvas.drawRect(b, p);
-            p.setColor(pressed ? 0x14000000 : 0x26000000);
+            p.setColor(pressed ? 0x0F000000 : 0x1A000000);
             canvas.drawRect(b, p);
         }
         if (tintAccent != 0) {
-            p.setColor(Appearance.withAlpha(tintAccent, active ? 52 : 72));
+            // 横長カプセル全面を染めると色が滲むため面積で弱める
+            boolean widePlate = b.width() > b.height() * 2f;
+            int tintAlpha = widePlate ? 16 : (active ? 30 : 44);
+            p.setColor(Appearance.withAlpha(tintAccent, tintAlpha));
             canvas.drawRect(b, p);
         }
         if (pressed) {
@@ -246,11 +250,11 @@ final class Glass {
         float tx = tiltX * b.width() * 0.08f;
         float ty = tiltY * b.height() * 0.06f;
         int specMid = tintAccent != 0
-                ? Appearance.withAlpha(tintAccent, 0x2E) : 0x14FFFFFF;
+                ? Appearance.withAlpha(tintAccent, 0x1F) : 0x0FFFFFFF;
         p.setShader(new LinearGradient(b.left + tx, b.top + ty,
                 b.left + b.width() * 0.75f + tx, b.top + b.height() * 0.75f + ty,
-                new int[]{0x4DFFFFFF, 0x38FFFFFF, specMid, 0x0AFFFFFF, 0x00FFFFFF},
-                new float[]{0f, 0.16f, 0.32f, 0.48f, 0.62f},
+                new int[]{0x66FFFFFF, 0x33FFFFFF, specMid, 0x00FFFFFF},
+                new float[]{0f, 0.10f, 0.22f, 0.38f},
                 Shader.TileMode.CLAMP));
         canvas.drawRect(b, p);
         p.setShader(null);
@@ -260,9 +264,9 @@ final class Glass {
                 + (pressed ? 0 : tx);
         float hy = b.top + b.height() * (pressed ? pressFy : 0.18f)
                 + (pressed ? 0 : ty);
-        float hr = Math.max(b.width(), b.height()) * (pressed ? 0.42f : 0.5f);
+        float hr = Math.max(b.width(), b.height()) * (pressed ? 0.34f : 0.38f);
         p.setShader(new RadialGradient(hx, hy, hr,
-                new int[]{pressed ? 0x59FFFFFF : 0x38FFFFFF, 0x00FFFFFF},
+                new int[]{pressed ? 0x4DFFFFFF : 0x2EFFFFFF, 0x00FFFFFF},
                 new float[]{0f, 1f}, Shader.TileMode.CLAMP));
         canvas.drawRect(b, p);
         p.setShader(null);
@@ -301,9 +305,9 @@ final class Glass {
                 ? Appearance.withAlpha(
                         Appearance.mix(0xFF000000, tintAccent, 0.18f), 0x66)
                 : 0x66000000;
-        p.setStrokeWidth(Math.max(1f, 1.2f * dp));
+        p.setStrokeWidth(Math.max(1f, 1.5f * dp));
         p.setShader(new LinearGradient(b.left, b.top, b.right, b.bottom,
-                new int[]{Appearance.withAlpha(rimBright, 0xD9),
+                new int[]{Appearance.withAlpha(rimBright, 0xF2),
                         0x40FFFFFF, 0x14FFFFFF, rimDark},
                 new float[]{0f, 0.35f, 0.72f, 1f}, Shader.TileMode.CLAMP));
         canvas.drawPath(shapePath(rim, rimRadius), p);
@@ -394,7 +398,9 @@ final class TransportButton extends View {
     private float pressFx = 0.5f, pressFy = 0.5f;
     private float glowLevel = 0f; // ビジュアライザー連動のグロー強さ 0..1
     private float morph = 0f; // 0=再生三角 1=一時停止バー（頂点補間）
+    private float iconPop = 1f; // 再生切替時のアイコンの跳ね
     private ValueAnimator morphAnim;
+    private ValueAnimator popAnim;
     private boolean morphEnabled = true;
     private boolean inCapsule = false;
     private float lastTouchX, lastTouchY;
@@ -460,13 +466,25 @@ final class TransportButton extends View {
             }
             // 途中から逆再生できるよう現在値から補間する
             morphAnim = ValueAnimator.ofFloat(morph, target);
-            morphAnim.setDuration(180);
-            morphAnim.setInterpolator(new DecelerateInterpolator(1.6f));
+            morphAnim.setDuration(280);
+            morphAnim.setInterpolator(
+                    new android.view.animation.OvershootInterpolator(1.4f));
             morphAnim.addUpdateListener(a -> {
-                morph = (float) a.getAnimatedValue();
+                morph = Math.max(0f, Math.min(1.12f,
+                        (float) a.getAnimatedValue()));
                 invalidate();
             });
             morphAnim.start();
+            if (popAnim != null) popAnim.cancel();
+            popAnim = ValueAnimator.ofFloat(0.72f, 1f);
+            popAnim.setDuration(380);
+            popAnim.setInterpolator(
+                    new android.view.animation.OvershootInterpolator(2.4f));
+            popAnim.addUpdateListener(a -> {
+                iconPop = (float) a.getAnimatedValue();
+                invalidate();
+            });
+            popAnim.start();
         }
     }
 
@@ -482,9 +500,9 @@ final class TransportButton extends View {
                 if (getHeight() > 0) pressFy = e.getY() / getHeight();
                 invalidate();
                 // リキッドはたわむように約0.96まで、入りは速く
-                float downScale = glassStyle == Glass.MODE_LIQUID ? 0.96f : 0.92f;
+                float downScale = glassStyle == Glass.MODE_LIQUID ? 0.92f : 0.90f;
                 animate().scaleX(downScale).scaleY(downScale)
-                        .setDuration(90)
+                        .setDuration(100)
                         .setInterpolator(new DecelerateInterpolator(1.8f)).start();
                 break;
             case MotionEvent.ACTION_MOVE:
@@ -512,9 +530,9 @@ final class TransportButton extends View {
                 invalidate();
                 // 戻りは少し遅く、小さいオーバーシュートで液体らしく
                 animate().scaleX(1f).scaleY(1f)
-                        .setDuration(glassStyle == Glass.MODE_LIQUID ? 280 : 120)
+                        .setDuration(glassStyle == Glass.MODE_LIQUID ? 380 : 160)
                         .setInterpolator(glassStyle == Glass.MODE_LIQUID
-                                ? new android.view.animation.OvershootInterpolator(1.15f)
+                                ? new android.view.animation.OvershootInterpolator(1.9f)
                                 : new DecelerateInterpolator())
                         .start();
                 break;
@@ -550,13 +568,19 @@ final class TransportButton extends View {
         if (inCapsule && glassStyle == Glass.MODE_LIQUID) {
             // カプセル板の上にアイコンだけ。再生はアクセントの淡い円盤＋リング
             if (primary) {
+                // 円盤は薄く、リングと上辺ハイライトで輪郭をシャープに
                 paint.setStyle(Paint.Style.FILL);
-                paint.setColor(Appearance.withAlpha(accent, pressedVisual ? 0x59 : 0x38));
+                paint.setColor(Appearance.withAlpha(accent, pressedVisual ? 0x40 : 0x24));
                 canvas.drawCircle(cx, cy, r * 0.92f, paint);
                 paint.setStyle(Paint.Style.STROKE);
-                paint.setStrokeWidth(Math.max(1f, Appearance.dp(getContext(), 1)));
-                paint.setColor(Appearance.withAlpha(accent, 0x66));
+                paint.setStrokeWidth(Math.max(1f, Appearance.dp(getContext(), 1.6f)));
+                paint.setColor(Appearance.withAlpha(accent, 0xB3));
                 canvas.drawCircle(cx, cy, r * 0.92f, paint);
+                paint.setStrokeWidth(Math.max(1f, Appearance.dp(getContext(), 1.2f)));
+                paint.setColor(0x99FFFFFF);
+                float rr = r * 0.92f;
+                canvas.drawArc(new RectF(cx - rr, cy - rr, cx + rr, cy + rr),
+                        195f, 95f, false, paint);
                 paint.setStyle(Paint.Style.FILL);
             } else if (active) {
                 paint.setStyle(Paint.Style.FILL);
@@ -605,7 +629,8 @@ final class TransportButton extends View {
             float dp = getContext().getResources().getDisplayMetrics().density;
             paint.setShadowLayer(2.2f * dp, 0, 1.2f * dp, 0x99000000);
         }
-        float s = r * (type >= 3 ? 0.44f : 0.52f); // アイコンの半サイズ
+        float s = r * (type >= 3 ? 0.44f : 0.52f)
+                * (type == 1 ? iconPop : 1f); // アイコンの半サイズ
         Path p = new Path();
         if (type == 4) {
             // ＋
@@ -1231,9 +1256,9 @@ final class IslandView extends View {
 
     private void popThumb() {
         android.animation.ValueAnimator a =
-                android.animation.ValueAnimator.ofFloat(0.78f, 1f);
-        a.setDuration(340);
-        a.setInterpolator(new android.view.animation.OvershootInterpolator(2.2f));
+                android.animation.ValueAnimator.ofFloat(0.58f, 1f);
+        a.setDuration(480);
+        a.setInterpolator(new android.view.animation.OvershootInterpolator(2.8f));
         a.addUpdateListener(v -> {
             thumbPop = (float) v.getAnimatedValue();
             invalidate();
@@ -1243,9 +1268,9 @@ final class IslandView extends View {
 
     private void popPlay() {
         android.animation.ValueAnimator a =
-                android.animation.ValueAnimator.ofFloat(0.7f, 1f);
-        a.setDuration(300);
-        a.setInterpolator(new android.view.animation.OvershootInterpolator(2.6f));
+                android.animation.ValueAnimator.ofFloat(0.52f, 1f);
+        a.setDuration(420);
+        a.setInterpolator(new android.view.animation.OvershootInterpolator(3.0f));
         a.addUpdateListener(v -> {
             playPop = (float) v.getAnimatedValue();
             invalidate();
@@ -1280,9 +1305,9 @@ final class IslandView extends View {
     private void animateMorph(float target) {
         if (morphAnim != null) morphAnim.cancel();
         morphAnim = android.animation.ValueAnimator.ofFloat(morph, target);
-        morphAnim.setDuration(target > morph ? 300 : 240);
+        morphAnim.setDuration(target > morph ? 380 : 300);
         morphAnim.setInterpolator(
-                new android.view.animation.OvershootInterpolator(1.25f));
+                new android.view.animation.OvershootInterpolator(1.7f));
         morphAnim.addUpdateListener(a -> {
             morph = Math.max(0f, Math.min(1.08f, (float) a.getAnimatedValue()));
             requestLayout();
@@ -1369,6 +1394,12 @@ final class IslandView extends View {
         if (w <= 0 || h <= 0) return;
         float dp = getResources().getDisplayMetrics().density * uiScale;
         float m = Math.min(1f, morph);
+        // モーフィングのオーバーシュートでピル全体が液体らしく伸縮する
+        float over = Math.max(0f, morph - 1f);
+        if (over > 0.001f) {
+            canvas.scale(1f + over * 0.55f, 1f + over * 0.35f,
+                    w / 2f, h / 2f);
+        }
         RectF b = new RectF(1f * dp, 1f * dp, w - 1f * dp, h - 1f * dp);
         float radius = h / 2f;
         // 接触影＋黒ピル＋縁ハイライト

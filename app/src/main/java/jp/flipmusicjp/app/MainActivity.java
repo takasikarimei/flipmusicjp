@@ -13,6 +13,7 @@ import android.content.Intent;
 import android.content.IntentFilter;
 import android.content.res.ColorStateList;
 import android.graphics.Bitmap;
+import android.graphics.BitmapFactory;
 import android.graphics.Color;
 import android.graphics.ColorMatrix;
 import android.graphics.ColorMatrixColorFilter;
@@ -132,6 +133,12 @@ public class MainActivity extends Activity {
     private android.graphics.Rect cutoutRect = null;
     private int lastW = 0, lastH = 0;
     private Bitmap currentArt = null;
+    // ジャケット高解像度化（曲ごとに背景スレッドで処理しキャッシュ）
+    private final java.util.concurrent.ExecutorService artExecutor =
+            java.util.concurrent.Executors.newSingleThreadExecutor();
+    private String artCacheKey = "";
+    private Bitmap artCacheBmp = null;
+    private int artRequestSeq = 0;
     private final GlassBackdrop glassBackdrop = new GlassBackdrop();
     private Bitmap glassArtSource = null; // ぼかしキャッシュの元ジャケット
     // ジャケット連動カラー（抽出はジャケットごとに1回だけ）
@@ -800,12 +807,14 @@ public class MainActivity extends Activity {
             content.addView(artist, insertAt);
             content.addView(title, insertAt);
         }
-        // カバー画面では上部の主表示として一段大きく、メイン画面は設定値どおり
+        // カバー画面では上部の空きに小さく収め、ジャケットを見せる
         float[] titleSp = {22f, 27f, 32f};
         float base = titleSp[Math.max(0, Math.min(2, Prefs.titleSize(this)))];
         if (wantTop) {
-            title.setTextSize(base + 6f);
-            artist.setTextSize(17f);
+            float[] coverTitleSp = {17f, 20f, 23f};
+            title.setTextSize(coverTitleSp[
+                    Math.max(0, Math.min(2, Prefs.titleSize(this)))]);
+            artist.setTextSize(13f);
             title.setGravity(Gravity.CENTER);
             artist.setGravity(Gravity.CENTER);
         } else if (!compactMode) {
@@ -1227,8 +1236,8 @@ public class MainActivity extends Activity {
         int w = base.getWidth(), h = base.getHeight();
         int[] px = new int[w * h];
         base.getPixels(px, 0, w, 0, 0, w, h);
-        int radius = Math.max(2, Math.round(w / 160f));
-        boxBlur(px, w, h, radius);
+        // ぼかしすぎると滲んで見えるため弱めに（透明感優先）
+        int radius = Math.max(1, Math.round(w / 360f));
         boxBlur(px, w, h, radius);
         Bitmap out = Bitmap.createBitmap(w, h, Bitmap.Config.ARGB_8888);
         out.setPixels(px, 0, w, 0, 0, w, h);
@@ -1331,21 +1340,27 @@ public class MainActivity extends Activity {
     private void applyTitleWell(boolean liquid) {
         if (title == null || artist == null) return;
         if (liquid) {
+            boolean compactTop = titleAtTop;
+            float rad = dp(compactTop ? 12 : 18);
             GradientDrawable well = new GradientDrawable(
                     GradientDrawable.Orientation.TOP_BOTTOM,
-                    new int[]{0x59000000, 0x73000000});
-            well.setCornerRadius(dp(18));
+                    new int[]{compactTop ? 0x40000000 : 0x59000000,
+                            compactTop ? 0x59000000 : 0x73000000});
+            well.setCornerRadius(rad);
             well.setStroke(Math.max(1, dp(1)), 0x2EFFFFFF);
             title.setBackground(well);
-            title.setPadding(dp(14), dp(6), dp(14), dp(0));
+            title.setPadding(dp(compactTop ? 10 : 14),
+                    dp(compactTop ? 3 : 6), dp(compactTop ? 10 : 14), dp(0));
             GradientDrawable well2 = new GradientDrawable(
                     GradientDrawable.Orientation.TOP_BOTTOM,
-                    new int[]{0x73000000, 0x59000000});
+                    new int[]{compactTop ? 0x59000000 : 0x73000000,
+                            compactTop ? 0x40000000 : 0x59000000});
             well2.setCornerRadii(new float[]{0, 0, 0, 0,
-                    dp(18), dp(18), dp(18), dp(18)});
+                    rad, rad, rad, rad});
             well2.setStroke(Math.max(1, dp(1)), 0x1FFFFFFF);
             artist.setBackground(well2);
-            artist.setPadding(dp(14), dp(0), dp(14), dp(7));
+            artist.setPadding(dp(compactTop ? 10 : 14), dp(0),
+                    dp(compactTop ? 10 : 14), dp(compactTop ? 4 : 7));
         } else {
             title.setBackground(null);
             title.setPadding(0, 0, 0, 0);
@@ -2170,6 +2185,15 @@ public class MainActivity extends Activity {
                     rebuildSettingsKeepingScroll();
                 });
 
+        TextView artNote = tv("ジャケットは曲ごとに自動で高解像度化します"
+                + "（大きい画像が取得できる場合はそちらを使い、"
+                + "アップスケーリング＋シャープニングも行います）。"
+                + "元画像自体の解像度が低い場合は、処理しても"
+                + "本来無い細部までは復元できません。",
+                11, 0xA6FFFFFF, false);
+        artNote.setGravity(Gravity.LEFT);
+        sheetContent.addView(artNote);
+
         // ボタン
         sheetContent.addView(sectionLabel("ボタンスタイル"));
         addChips(sheetContent, new String[]{"標準", "ガラス", "リキッド"},
@@ -2993,20 +3017,150 @@ public class MainActivity extends Activity {
         if (bmp == null) bmp = m.getBitmap(MediaMetadata.METADATA_KEY_ART);
         if (bmp == null) bmp = m.getBitmap(MediaMetadata.METADATA_KEY_DISPLAY_ICON);
         if (bmp != null && bmp.isRecycled()) bmp = null;
-        if (bmp != null && Math.max(bmp.getWidth(), bmp.getHeight()) > 720) {
-            float scale = 720f / Math.max(bmp.getWidth(), bmp.getHeight());
-            try {
-                bmp = Bitmap.createScaledBitmap(bmp,
-                        Math.max(1, Math.round(bmp.getWidth() * scale)),
-                        Math.max(1, Math.round(bmp.getHeight() * scale)), true);
-            } catch (Exception ignored) {}
+        String artUri = m.getString(MediaMetadata.METADATA_KEY_ALBUM_ART_URI);
+        if (artUri == null) artUri = m.getString(MediaMetadata.METADATA_KEY_ART_URI);
+        if (artUri == null) {
+            artUri = m.getString(MediaMetadata.METADATA_KEY_DISPLAY_ICON_URI);
         }
-        currentArt = bmp;
+        String artKey = trackKey + "\n" + (artUri != null ? artUri : "")
+                + "\n" + (bmp != null ? bmp.getWidth() + "x" + bmp.getHeight() : "");
+        if (artKey.equals(artCacheKey) && artCacheBmp != null
+                && !artCacheBmp.isRecycled()) {
+            currentArt = artCacheBmp;
+        } else {
+            // まずは取得できた画像をそのまま出し（720pxへの縮小は廃止）、
+            // 背景スレッドで高解像度化して差し替える
+            currentArt = bmp;
+            requestEnhancedArt(artKey, artUri, bmp);
+        }
         applyAppearance();
         updateProgress();
         MusicWidgetProvider.updateAll(this);
         if (trackChanged && !currentTitle.isEmpty() && resumed) {
             islandEvent("", -1f);
+        }
+    }
+
+
+    /**
+     * ジャケット高解像度化を背景スレッドで実行する。
+     * URIから大きい画像が取れればそちらを使い、取得ビットマップへ
+     * アップスケーリング＋アンシャープマスクを適用する。結果は
+     * 曲単位でキャッシュし、同じ曲の間は再処理しない。
+     * 元画像の解像度自体が低い場合、本来無い細部は復元できない。
+     */
+    private void requestEnhancedArt(String artKey, String artUri, Bitmap fallback) {
+        final int seq = ++artRequestSeq;
+        artExecutor.execute(() -> {
+            Bitmap best = fallback;
+            Bitmap fromUri = loadArtUri(artUri);
+            if (fromUri != null && (best == null
+                    || Math.max(fromUri.getWidth(), fromUri.getHeight())
+                            > Math.max(best.getWidth(), best.getHeight()))) {
+                best = fromUri;
+            }
+            Bitmap enhanced = enhanceArt(best);
+            if (enhanced == null) return;
+            runOnUiThread(() -> {
+                if (seq != artRequestSeq) return;
+                artCacheKey = artKey;
+                artCacheBmp = enhanced;
+                if (currentArt != enhanced) {
+                    currentArt = enhanced;
+                    applyAppearance();
+                    updateProgress();
+                }
+            });
+        });
+    }
+
+    /** メタデータURI（content:// または http(s)://）から画像を読む。 */
+    private Bitmap loadArtUri(String uriStr) {
+        if (uriStr == null || uriStr.isEmpty()) return null;
+        try {
+            java.io.InputStream in;
+            if (uriStr.startsWith("content://")) {
+                in = getContentResolver().openInputStream(Uri.parse(uriStr));
+            } else if (uriStr.startsWith("http://")
+                    || uriStr.startsWith("https://")) {
+                java.net.HttpURLConnection conn = (java.net.HttpURLConnection)
+                        new java.net.URL(uriStr).openConnection();
+                conn.setConnectTimeout(4000);
+                conn.setReadTimeout(6000);
+                conn.setInstanceFollowRedirects(true);
+                if (conn.getResponseCode() != 200) return null;
+                in = conn.getInputStream();
+            } else {
+                return null;
+            }
+            if (in == null) return null;
+            byte[] data;
+            try (java.io.InputStream src = in;
+                 java.io.ByteArrayOutputStream bos =
+                         new java.io.ByteArrayOutputStream()) {
+                byte[] buf = new byte[16384];
+                int n;
+                while ((n = src.read(buf)) > 0) {
+                    bos.write(buf, 0, n);
+                    if (bos.size() > 16 * 1024 * 1024) return null;
+                }
+                data = bos.toByteArray();
+            }
+            BitmapFactory.Options bounds = new BitmapFactory.Options();
+            bounds.inJustDecodeBounds = true;
+            BitmapFactory.decodeByteArray(data, 0, data.length, bounds);
+            if (bounds.outWidth <= 0 || bounds.outHeight <= 0) return null;
+            BitmapFactory.Options opts = new BitmapFactory.Options();
+            int sample = 1;
+            while (Math.max(bounds.outWidth, bounds.outHeight) / (sample * 2)
+                    >= 1600) {
+                sample *= 2;
+            }
+            opts.inSampleSize = sample;
+            return BitmapFactory.decodeByteArray(data, 0, data.length, opts);
+        } catch (Exception e) {
+            return null;
+        }
+    }
+
+    /** アップスケーリング（最大1440px）＋アンシャープマスク。 */
+    private Bitmap enhanceArt(Bitmap src) {
+        if (src == null || src.isRecycled()) return null;
+        try {
+            int maxDim = Math.max(src.getWidth(), src.getHeight());
+            int target = maxDim < 1080
+                    ? Math.min(1440, Math.max(1080, maxDim * 2))
+                    : Math.min(maxDim, 1440);
+            Bitmap scaled = src;
+            if (target != maxDim) {
+                float sc = (float) target / maxDim;
+                scaled = Bitmap.createScaledBitmap(src,
+                        Math.max(1, Math.round(src.getWidth() * sc)),
+                        Math.max(1, Math.round(src.getHeight() * sc)), true);
+            }
+            int w = scaled.getWidth(), h = scaled.getHeight();
+            int[] px = new int[w * h];
+            scaled.getPixels(px, 0, w, 0, 0, w, h);
+            int[] blur = px.clone();
+            boxBlur(blur, w, h, 2);
+            for (int i = 0; i < px.length; i++) {
+                int c = px[i], b = blur[i];
+                int r = clamp(Color.red(c)
+                        + Math.round((Color.red(c) - Color.red(b)) * 0.55f),
+                        0, 255);
+                int g = clamp(Color.green(c)
+                        + Math.round((Color.green(c) - Color.green(b)) * 0.55f),
+                        0, 255);
+                int bl = clamp(Color.blue(c)
+                        + Math.round((Color.blue(c) - Color.blue(b)) * 0.55f),
+                        0, 255);
+                px[i] = (c & 0xFF000000) | (r << 16) | (g << 8) | bl;
+            }
+            Bitmap out = Bitmap.createBitmap(w, h, Bitmap.Config.ARGB_8888);
+            out.setPixels(px, 0, w, 0, 0, w, h);
+            return out;
+        } catch (Exception e) {
+            return src;
         }
     }
 
@@ -3016,10 +3170,10 @@ public class MainActivity extends Activity {
      */
     private void animateEntrance() {
         if (aodDimmed || content == null) return;
-        // 自動表示で開いたときは即座に見せたいので入場モーションはしない
-        if (getIntent() != null
-                && getIntent().getBooleanExtra(EXTRA_AUTO_SHOW, false)) return;
         if (sheet != null && sheet.getVisibility() == View.VISIBLE) return;
+        // 自動表示で開いたときは短く速い入場モーションにする
+        boolean auto = getIntent() != null
+                && getIntent().getBooleanExtra(EXTRA_AUTO_SHOW, false);
         View[] views = {topRow, title, artist, visualizer, seekBox,
                 transportRow, volumeRow};
         for (int i = 0; i < views.length; i++) {
@@ -3027,12 +3181,14 @@ public class MainActivity extends Activity {
             if (v == null || v.getVisibility() != View.VISIBLE) continue;
             v.animate().cancel();
             v.setAlpha(0f);
-            v.setTranslationY(dp(10));
-            v.animate().alpha(1f).translationY(0f)
-                    .setStartDelay(i * 45L)
-                    .setDuration(340)
+            v.setTranslationY(dp(auto ? 10 : 20));
+            v.setScaleX(auto ? 0.98f : 0.95f);
+            v.setScaleY(auto ? 0.98f : 0.95f);
+            v.animate().alpha(1f).translationY(0f).scaleX(1f).scaleY(1f)
+                    .setStartDelay(auto ? i * 25L : i * 65L)
+                    .setDuration(auto ? 280 : 480)
                     .setInterpolator(new android.view.animation
-                            .DecelerateInterpolator(1.6f))
+                            .OvershootInterpolator(auto ? 0.9f : 1.15f))
                     .start();
         }
     }
@@ -3040,27 +3196,45 @@ public class MainActivity extends Activity {
     /** 曲が変わったときの小さなクロスフェード（ジャケット＋曲名）。 */
     private void crossfadeTrack() {
         bgView.animate().cancel();
-        bgView.setAlpha(0.25f);
+        bgView.setAlpha(aodDimmed ? 1f : 0.08f);
         // 顔が沈まないよう上寄りを軸に、ほんの少しだけ寄って戻る
         bgView.setPivotX(bgView.getWidth() / 2f);
         bgView.setPivotY(bgView.getHeight() * 0.22f);
-        float from = aodDimmed ? 1f : 1.02f;
+        float from = aodDimmed ? 1f : 1.07f;
         bgView.setScaleX(from);
         bgView.setScaleY(from);
         bgView.animate().alpha(1f).scaleX(1f).scaleY(1f)
-                .setDuration(450).start();
+                .setDuration(650)
+                .setInterpolator(new android.view.animation
+                        .DecelerateInterpolator(1.8f)).start();
+        if (aodDimmed) return;
+        title.animate().cancel();
         title.setAlpha(0f);
-        title.setTranslationY(dp(8));
-        title.animate().alpha(1f).translationY(0f).setStartDelay(0)
-                .setDuration(340)
+        title.setTranslationY(dp(18));
+        title.setScaleX(0.96f);
+        title.setScaleY(0.96f);
+        title.animate().alpha(1f).translationY(0f).scaleX(1f).scaleY(1f)
+                .setStartDelay(40)
+                .setDuration(460)
                 .setInterpolator(new android.view.animation
-                        .DecelerateInterpolator(1.6f)).start();
+                        .OvershootInterpolator(1.2f)).start();
+        artist.animate().cancel();
         artist.setAlpha(0f);
-        artist.setTranslationY(dp(8));
-        artist.animate().alpha(1f).translationY(0f).setStartDelay(70)
-                .setDuration(340)
+        artist.setTranslationY(dp(14));
+        artist.animate().alpha(1f).translationY(0f).setStartDelay(130)
+                .setDuration(460)
                 .setInterpolator(new android.view.animation
-                        .DecelerateInterpolator(1.6f)).start();
+                        .OvershootInterpolator(1.2f)).start();
+        // 操作カプセルも小さく跳ねて曲変更を知らせる
+        if (transportRow != null) {
+            transportRow.animate().cancel();
+            transportRow.setScaleX(0.94f);
+            transportRow.setScaleY(0.94f);
+            transportRow.animate().scaleX(1f).scaleY(1f)
+                    .setStartDelay(90).setDuration(520)
+                    .setInterpolator(new android.view.animation
+                            .OvershootInterpolator(1.7f)).start();
+        }
     }
 
     private void showState(PlaybackState s) {
