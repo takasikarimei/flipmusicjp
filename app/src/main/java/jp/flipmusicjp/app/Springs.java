@@ -77,6 +77,21 @@ final class Springs {
         ENTRIES.remove(key);
     }
 
+    /**
+     * 既存バネの位置・速度を捨てて from から再開する。
+     * ポップ系（ジャケット／再生アイコン）で使う。
+     * 通常の animate は既存バネがあると from を無視するため、
+     * 呼び出し側がフィールドへ初期値を直接書くと、
+     * 次フレームまでの間に波形再描画がその値を拾って
+     * 1フレームだけ縮む「ピクッ」が出る。ここで一括して始める。
+     */
+    static void restart(Object key, float from, float target,
+                        float response, float damping,
+                        Setter setter, Runnable onEnd) {
+        ENTRIES.remove(key);
+        animate(key, from, target, response, damping, setter, onEnd);
+    }
+
     /** View のスケール（X/Y同値）をバネで動かす。 */
     static void scale(View view, float target, float response, float damping) {
         animate(viewKeys(view)[2],

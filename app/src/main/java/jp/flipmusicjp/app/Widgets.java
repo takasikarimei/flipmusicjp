@@ -1301,14 +1301,23 @@ final class IslandView extends View {
                   boolean playing, int accent) {
         String nt = title != null ? title : "";
         String na = artist != null ? artist : "";
-        boolean same = this.art == art && this.title.equals(nt)
-                && this.artist.equals(na) && this.playing == playing
-                && this.accent == accent;
+        boolean trackChanged = !this.title.equals(nt)
+                || !this.artist.equals(na);
+        // メタデータ通知のたびに同じジャケットの別Bitmapコピーが
+        // 届くことがある。オブジェクト同一性だけで判定すると
+        // 触っていないのにポップが繰り返されジャケットが
+        // ピクピク動くため、同一曲では中身が同じなら差し替えない。
+        boolean artChanged = this.art != art
+                && (trackChanged || !sameArt(this.art, art));
+        boolean same = !artChanged && !trackChanged
+                && this.playing == playing && this.accent == accent;
         if (same) return; // 変化なし: 再描画スキップ
-        if (this.art != art) {
+        if (artChanged) {
             this.art = art;
             artThumb = null;
-            popThumb();
+            // ポップは曲が変わったときだけ。高解像度版への
+            // 差し替えなど同一曲内の更新では静止させる。
+            if (trackChanged) popThumb();
             if (art != null && !art.isRecycled()
                     && (art.getWidth() > 192 || art.getHeight() > 192)) {
                 try {
@@ -1326,6 +1335,20 @@ final class IslandView extends View {
         invalidate();
     }
 
+    /** 同じ画像か（寸法＋ピクセル比較）。null同士は同じ。 */
+    private static boolean sameArt(Bitmap a, Bitmap b) {
+        if (a == b) return true;
+        if (a == null || b == null) return false;
+        if (a.isRecycled() || b.isRecycled()) return false;
+        if (a.getWidth() != b.getWidth()
+                || a.getHeight() != b.getHeight()) return false;
+        try {
+            return a.sameAs(b);
+        } catch (Exception e) {
+            return false;
+        }
+    }
+
     void setPlaying(boolean p) {
         if (playing != p) {
             playing = p;
@@ -1336,15 +1359,21 @@ final class IslandView extends View {
     }
 
     private void popThumb() {
-        thumbPop = 0.62f;
-        Springs.animate(thumbPopKey, thumbPop, 1f, 0.5f, 0.55f,
-                val -> { thumbPop = val; invalidate(); }, null);
+        // フィールドへ直接書かない（波形再描画が1フレームだけ
+        // 縮んだ値を拾う）。バネ再開と同時にセッター経由で始める。
+        Springs.restart(thumbPopKey, 0.62f, 1f, 0.5f, 0.55f,
+                val -> {
+                    float nv = Math.abs(val - 1f) < 0.002f ? 1f : val;
+                    if (nv != thumbPop) { thumbPop = nv; invalidate(); }
+                }, null);
     }
 
     private void popPlay() {
-        playPop = 0.55f;
-        Springs.animate(playPopKey, playPop, 1f, 0.42f, 0.52f,
-                val -> { playPop = val; invalidate(); }, null);
+        Springs.restart(playPopKey, 0.55f, 1f, 0.42f, 0.52f,
+                val -> {
+                    float nv = Math.abs(val - 1f) < 0.002f ? 1f : val;
+                    if (nv != playPop) { playPop = nv; invalidate(); }
+                }, null);
     }
     void setLevel(float v) {
         float nv = Math.max(0f, Math.min(1f, v));
@@ -1359,8 +1388,14 @@ final class IslandView extends View {
             if (playing) startWaveLoop();
             // カメラ位置から生えるように拡大して現れる
             Springs.animate(appearKey, appear, 1f, 0.45f, 0.72f,
-                    val -> { appear = val; invalidate(); }, null);
+                    val -> {
+                        float nv = Math.abs(val - 1f) < 0.002f ? 1f : val;
+                        if (nv != appear) { appear = nv; invalidate(); }
+                    }, null);
         } else {
+            // 隠れている間のバネ・波形を止める（再表示時の
+            // 中途半端な値や無駄な再描画を残さない）
+            Springs.cancel(appearKey);
             appear = 0f;
         }
     }
@@ -1397,15 +1432,23 @@ final class IslandView extends View {
         Springs.animate(morphWKey, morphW, target,
                 expanding ? 0.42f : 0.38f, expanding ? 0.78f : 0.85f,
                 val -> {
-                    morphW = Math.max(-0.05f, Math.min(1.08f, val));
-                    invalidate();
+                    float nv = Math.max(-0.05f, Math.min(1.08f, val));
+                    if (Math.abs(nv - target) < 0.002f) nv = target;
+                    if (Math.abs(nv - morphW) > 0.0004f) {
+                        morphW = nv;
+                        invalidate();
+                    }
                 }, null);
         Springs.animate(morphHKey, morphH, target,
                 expanding ? 0.50f : 0.44f, expanding ? 0.82f : 0.88f,
                 val -> {
-                    morphH = Math.max(-0.05f, Math.min(1.08f, val));
-                    morph = morphH;
-                    invalidate();
+                    float nv = Math.max(-0.05f, Math.min(1.08f, val));
+                    if (Math.abs(nv - target) < 0.002f) nv = target;
+                    if (Math.abs(nv - morphH) > 0.0004f) {
+                        morphH = nv;
+                        morph = morphH;
+                        invalidate();
+                    }
                 },
                 () -> {
                     if (target == 0f && measureExpanded) {
@@ -1449,7 +1492,14 @@ final class IslandView extends View {
         Springs.animate(pressKey, pressScale, target,
                 target < 1f ? 0.18f : 0.38f,
                 target < 1f ? 0.9f : 0.6f,
-                val -> { pressScale = val; invalidate(); }, null);
+                val -> {
+                    float nv = Math.abs(val - target) < 0.002f
+                            ? target : val;
+                    if (nv != pressScale) {
+                        pressScale = nv;
+                        invalidate();
+                    }
+                }, null);
     }
 
     @Override public boolean onTouchEvent(MotionEvent e) {
@@ -1513,6 +1563,22 @@ final class IslandView extends View {
     @Override public boolean performClick() {
         super.performClick();
         return true;
+    }
+
+    @Override protected void onDetachedFromWindow() {
+        // オーバーレイ再生成・画面遷移で外れたらバネと波形を止め、
+        // 次に付いたときに古い中間値から再開しないようにする
+        Springs.cancel(morphWKey);
+        Springs.cancel(morphHKey);
+        Springs.cancel(thumbPopKey);
+        Springs.cancel(playPopKey);
+        Springs.cancel(pressKey);
+        Springs.cancel(appearKey);
+        thumbPop = 1f;
+        playPop = 1f;
+        pressScale = 1f;
+        appear = 0f;
+        super.onDetachedFromWindow();
     }
 
     private static float clamp01(float v) {

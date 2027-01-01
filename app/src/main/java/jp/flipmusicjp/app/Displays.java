@@ -48,6 +48,13 @@ final class Displays {
     /** 最後の判定理由（診断表示用）。 */
     private static volatile String lastReason = "未判定";
 
+    /** 直近のカバー判定（ヒンジ中間域でのヒステリシス用）。 */
+    private static volatile boolean lastCoverVerdict = false;
+    /** refreshAllを通知した直近のヒンジ帯（0閉/1中間/2開）と角度・時刻。 */
+    private static volatile int lastNotifiedZone = -1;
+    private static volatile float lastNotifiedAngle = Float.NaN;
+    private static volatile long lastNotifiedAtMs = 0L;
+
     private static final SensorEventListener HINGE_LISTENER =
             new SensorEventListener() {
                 @Override public void onSensorChanged(SensorEvent e) {
@@ -79,7 +86,20 @@ final class Displays {
     static void noteHingeAngle(float angle) {
         hingeAngle = angle;
         hingeAtMs = System.currentTimeMillis();
-        // 開閉が切り替わったらアイランド表示へ即時反映する
+        // センサーイベントのたびに全更新すると、角度ノイズで
+        // 表示判定が揺れてアイランドが一瞬消える／ちらつく。
+        // 帯（閉/中間/開）が変わったときか、大きく動いたときだけ
+        // 通知し、通知間隔にも下限を付ける。
+        int zone = angle <= 50f ? 0 : (angle >= 80f ? 2 : 1);
+        long now = hingeAtMs;
+        boolean zoneChanged = zone != lastNotifiedZone;
+        boolean moved = Float.isNaN(lastNotifiedAngle)
+                || Math.abs(angle - lastNotifiedAngle) >= 4f;
+        if (!zoneChanged && !moved) return;
+        if (!zoneChanged && now - lastNotifiedAtMs < 250L) return;
+        lastNotifiedZone = zone;
+        lastNotifiedAngle = angle;
+        lastNotifiedAtMs = now;
         IslandController.refreshAll();
     }
 
@@ -108,11 +128,21 @@ final class Displays {
         if (!Float.isNaN(angle)) {
             if (angle <= Prefs.hingeClosedDeg(c)) {
                 lastReason = "ヒンジ角度" + Math.round(angle) + "度（閉じている）";
+                lastCoverVerdict = true;
                 return true;
             }
             if (angle >= Prefs.hingeOpenDeg(c)) {
                 lastReason = "ヒンジ角度" + Math.round(angle) + "度（開いている）";
+                lastCoverVerdict = false;
                 return false;
+            }
+            // 中間域（半開き）では直近の判定を維持する。
+            // ここで画面状態の材料へ落ちると、カバー画面の
+            // ON/OFF揺れで判定が反転しアイランドがちらつく。
+            if (hingeSensorPresent || hingeListening) {
+                lastReason = "ヒンジ角度" + Math.round(angle)
+                        + "度（中間域・直近判定を維持）";
+                return lastCoverVerdict;
             }
         }
         try {
@@ -135,6 +165,7 @@ final class Displays {
                             if (looksLikeCoverSize(c, size.x, size.y)) {
                                 lastReason = "デフォルト画面が小さい"
                                         + size.x + "x" + size.y;
+                                lastCoverVerdict = true;
                                 return true;
                             }
                             continue;
@@ -142,6 +173,7 @@ final class Displays {
                         if (savedId > 0 && d.getDisplayId() == savedId) {
                             lastReason = "保存済みカバー画面id=" + savedId
                                     + "がON";
+                            lastCoverVerdict = true;
                             return true;
                         }
                         String name = "";
@@ -152,12 +184,14 @@ final class Displays {
                                     || n.contains("secondary")) {
                                 lastReason = "カバー画面らしい名前「"
                                         + name + "」がON";
+                                lastCoverVerdict = true;
                                 return true;
                             }
                         }
                         if (looksLikeCoverSize(c, size.x, size.y)) {
                             lastReason = "小さい画面id=" + d.getDisplayId()
                                     + " " + size.x + "x" + size.y + "がON";
+                            lastCoverVerdict = true;
                             return true;
                         }
                     }
@@ -170,9 +204,11 @@ final class Displays {
                 && System.currentTimeMillis() - ownWindowAtMs < 60_000L) {
             lastReason = "自分のウィンドウが小さい"
                     + ownWindowW + "x" + ownWindowH;
+            lastCoverVerdict = true;
             return true;
         }
         lastReason = "閉じている材料なし";
+        lastCoverVerdict = false;
         return false;
     }
 

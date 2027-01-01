@@ -56,6 +56,15 @@ final class IslandController {
     private MediaController watched;
     private String lastTitle = "";
     private boolean lastPlaying = false;
+    // 同一曲のジャケットBitmapを使い回す（メタデータ通知のたびに
+    // 別コピーが届いてポップ／再生成が繰り返されるのを防ぐ）
+    private android.graphics.Bitmap lastArt;
+    private String lastArtKey = "";
+    // 非表示のデバウンス（一瞬だけ判定が反転しても消えない）
+    private final Runnable pendingHide = () -> {
+        // 期限時点でもう一度判定し、本当に隠すべきときだけ隠す
+        if (!desiredVisible()) applyIslandVisible(false);
+    };
     private final Runnable collapseRunnable = () -> {
         if (island != null) island.collapse();
     };
@@ -104,7 +113,9 @@ final class IslandController {
             if (intent == null) return;
             String action = intent.getAction();
             if (Intent.ACTION_SCREEN_OFF.equals(action)) {
-                setIslandVisible(false);
+                // 画面OFFだけは即座に隠す
+                handler.removeCallbacks(pendingHide);
+                applyIslandVisible(false);
             } else if (Intent.ACTION_SCREEN_ON.equals(action)) {
                 updateVisibility();
                 refresh(false);
@@ -324,7 +335,25 @@ final class IslandController {
         boolean playing = MediaSessions.isPlaying(mc);
         int accent = Appearance.accent(context);
         if (island != null) {
-            island.setTrack(MediaSessions.artOf(mc),
+            String artKey = (title != null ? title : "") + "\n"
+                    + (artist != null ? artist : "");
+            android.graphics.Bitmap art;
+            if (artKey.equals(lastArtKey) && lastArt != null
+                    && !lastArt.isRecycled()) {
+                art = lastArt;
+            } else {
+                art = MediaSessions.artOf(mc);
+                // ジャケットが後から届く場合があるため、
+                // 取れたときだけキャッシュを確定する
+                if (art != null) {
+                    lastArt = art;
+                    lastArtKey = artKey;
+                } else if (!artKey.equals(lastArtKey)) {
+                    lastArt = null;
+                    lastArtKey = artKey;
+                }
+            }
+            island.setTrack(art,
                     title != null ? title : "",
                     artist != null ? artist : "", playing, accent);
         }
@@ -367,6 +396,10 @@ final class IslandController {
      * ユーザー補助側が表示を担当しているときは通常オーバーレイ側を隠す。
      */
     private void updateVisibility() {
+        setIslandVisible(desiredVisible());
+    }
+
+    private boolean desiredVisible() {
         boolean screenOn = true;
         try {
             PowerManager pm = (PowerManager)
@@ -377,14 +410,29 @@ final class IslandController {
                 != WindowManager.LayoutParams.TYPE_ACCESSIBILITY_OVERLAY
                 && Prefs.islandAboveStatusBar(context)
                 && IslandAccessibilityService.isConnected();
-        setIslandVisible(screenOn && !MainActivity.isForeground()
+        return screenOn && !MainActivity.isForeground()
                 && !MainActivity.isSettingsOpen()
                 && Prefs.islandMode(context) == 2
                 && !Displays.islandHiddenOnCover(context)
-                && !a11yHandles);
+                && !a11yHandles;
     }
 
+    /**
+     * 表示は即時、非表示は350ms安定してから。
+     * 前面判定・カバー判定・ユーザー補助接続などが一瞬だけ
+     * 反転しても、アイランドが消えて戻るちらつきを出さない。
+     */
     private void setIslandVisible(boolean visible) {
+        if (visible) {
+            handler.removeCallbacks(pendingHide);
+            applyIslandVisible(true);
+        } else if (islandShown) {
+            handler.removeCallbacks(pendingHide);
+            handler.postDelayed(pendingHide, 350L);
+        }
+    }
+
+    private void applyIslandVisible(boolean visible) {
         if (wm == null || island == null || visible == islandShown) return;
         islandShown = visible;
         try {
