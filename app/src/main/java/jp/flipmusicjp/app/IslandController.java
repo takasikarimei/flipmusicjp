@@ -16,6 +16,8 @@ import android.view.Gravity;
 import android.view.WindowManager;
 
 import java.util.List;
+import java.util.Set;
+import java.util.concurrent.CopyOnWriteArraySet;
 
 /**
  * ダイナミックアイランド風ピルのオーバーレイ表示ロジック（v5.2.5で共通化）。
@@ -28,6 +30,17 @@ import java.util.List;
  * 画面OFF中は隠し、アニメーションはイベント時のみ（電池配慮）。
  */
 final class IslandController {
+    /** 稼働中のコントローラー（前面変化を即時通知するため）。 */
+    private static final Set<IslandController> INSTANCES =
+            new CopyOnWriteArraySet<>();
+
+    /** アプリ前面／設定表示の変化をポーリング待ちなしで即時反映する。 */
+    static void refreshAll() {
+        for (IslandController c : INSTANCES) {
+            c.handler.post(c::refreshNow);
+        }
+    }
+
     private final Context context;
     private final int windowType;
     private final Handler handler = new Handler(Looper.getMainLooper());
@@ -35,6 +48,8 @@ final class IslandController {
     private IslandView island;
     private WindowManager.LayoutParams islandLp;
     private boolean islandAdded = false;
+    private boolean islandShown = false;
+    private int lastLpX = Integer.MIN_VALUE, lastLpY = Integer.MIN_VALUE;
     private boolean receiverRegistered = false;
     private boolean destroyed = false;
     private MediaController watched;
@@ -94,12 +109,22 @@ final class IslandController {
         wm = (WindowManager) context.getSystemService(Context.WINDOW_SERVICE);
         island = new IslandView(context);
         island.setListener(new IslandView.Listener() {
+            @Override public void onPrev() {
+                MediaSessions.control(context, 0);
+            }
+
             @Override public void onPlayPause() {
                 MediaSessions.control(context, 1);
             }
 
             @Override public void onNext() {
                 MediaSessions.control(context, 2);
+            }
+
+            @Override public void onInteract() {
+                // 操作中は自動収束を先延ばしする
+                handler.removeCallbacks(collapseRunnable);
+                handler.postDelayed(collapseRunnable, 3200);
             }
 
             @Override public void onOpenApp() {
@@ -125,6 +150,15 @@ final class IslandController {
         }
         islandLp.gravity = Gravity.TOP | Gravity.CENTER_HORIZONTAL;
         applyIslandLayout();
+        // ウィンドウを事前に追加しておき、表示切替は可視性だけで行う
+        // （addView/removeViewの遅延で出現が遅れるのを避ける）
+        island.setVisibility(android.view.View.INVISIBLE);
+        islandLp.flags |= WindowManager.LayoutParams.FLAG_NOT_TOUCHABLE;
+        try {
+            wm.addView(island, islandLp);
+            islandAdded = true;
+        } catch (Exception ignored) {}
+        INSTANCES.add(this);
 
         IntentFilter filter = new IntentFilter();
         filter.addAction(Intent.ACTION_SCREEN_OFF);
@@ -168,19 +202,30 @@ final class IslandController {
         float density = dm.density;
         island.setUiScale(Prefs.islandScalePct(context, cover) / 100f);
         island.setCameraPill(!cover && Prefs.islandCameraPill(context));
-        islandLp.x = Math.round(Prefs.islandOffsetX(context, cover) * density);
-        islandLp.y = Math.round(
+        int nx = Math.round(Prefs.islandOffsetX(context, cover) * density);
+        int ny = Math.round(
                 (8 + Prefs.islandOffsetY(context, cover)) * density);
-        if (islandAdded && wm != null) {
-            try { wm.updateViewLayout(island, islandLp); }
-            catch (Exception ignored) {}
+        if (nx != lastLpX || ny != lastLpY) {
+            lastLpX = nx;
+            lastLpY = ny;
+            islandLp.x = nx;
+            islandLp.y = ny;
+            if (islandAdded && wm != null) {
+                try { wm.updateViewLayout(island, islandLp); }
+                catch (Exception ignored) {}
+            }
         }
     }
 
     void destroy() {
         destroyed = true;
+        INSTANCES.remove(this);
         handler.removeCallbacksAndMessages(null);
-        setIslandVisible(false);
+        if (islandAdded && wm != null && island != null) {
+            try { wm.removeView(island); } catch (Exception ignored) {}
+            islandAdded = false;
+            islandShown = false;
+        }
         if (receiverRegistered) {
             try { context.unregisterReceiver(receiver); }
             catch (Exception ignored) {}
@@ -285,15 +330,21 @@ final class IslandController {
     }
 
     private void setIslandVisible(boolean visible) {
-        if (wm == null || island == null) return;
+        if (wm == null || island == null || visible == islandShown) return;
+        islandShown = visible;
         try {
-            if (visible && !islandAdded) {
+            if (!islandAdded) {
                 wm.addView(island, islandLp);
                 islandAdded = true;
-            } else if (!visible && islandAdded) {
-                wm.removeView(island);
-                islandAdded = false;
             }
+            if (visible) {
+                islandLp.flags &= ~WindowManager.LayoutParams.FLAG_NOT_TOUCHABLE;
+                island.setVisibility(android.view.View.VISIBLE);
+            } else {
+                islandLp.flags |= WindowManager.LayoutParams.FLAG_NOT_TOUCHABLE;
+                island.setVisibility(android.view.View.INVISIBLE);
+            }
+            wm.updateViewLayout(island, islandLp);
         } catch (Exception ignored) {}
     }
 }

@@ -628,9 +628,14 @@ public class MainActivity extends Activity {
         // ダイナミックアイランド風ピル（アプリ内表示。上部中央に浮かぶ）
         island = new IslandView(this);
         island.setListener(new IslandView.Listener() {
+            @Override public void onPrev() { cmd(0); }
             @Override public void onPlayPause() { cmd(1); }
             @Override public void onNext() { cmd(2); }
             @Override public void onOpenApp() { /* 既にアプリ内 */ }
+            @Override public void onInteract() {
+                handler.removeCallbacks(collapseIslandRunnable);
+                handler.postDelayed(collapseIslandRunnable, 3200);
+            }
         });
         FrameLayout.LayoutParams islLp = new FrameLayout.LayoutParams(
                 FrameLayout.LayoutParams.WRAP_CONTENT,
@@ -1679,6 +1684,7 @@ public class MainActivity extends Activity {
     private void toggleSheet() {
         boolean show = sheet.getVisibility() != View.VISIBLE;
         settingsOpen = show;
+        IslandController.refreshAll();
         if (show) {
             // 設定シート表示中はアイランドを隠す（重なって読みにくいため）
             islandPreviewing = false;
@@ -2601,6 +2607,7 @@ public class MainActivity extends Activity {
         applyEdgeToEdge();
         resumed = true;
         foreground = true;
+        IslandController.refreshAll();
         settingsOpen = sheet != null
                 && sheet.getVisibility() == View.VISIBLE;
         // カバー画面で表示できているときはdisplayIdを覚えておく
@@ -2646,6 +2653,8 @@ public class MainActivity extends Activity {
         resumed = false;
         foreground = false;
         settingsOpen = false;
+        // 背面に回った瞬間にオーバーレイ側アイランドを出す（ポーリング待ちなし）
+        IslandController.refreshAll();
         try {
             PowerManager pm = (PowerManager) getSystemService(Context.POWER_SERVICE);
             if (pm != null && pm.isInteractive() && !isChangingConfigurations()) {

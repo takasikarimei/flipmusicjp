@@ -1129,14 +1129,18 @@ final class LiquidTextButton extends Button {
  */
 final class IslandView extends View {
     interface Listener {
+        void onPrev();
         void onPlayPause();
         void onNext();
         void onOpenApp();
+        /** 操作があった（自動収束タイマーの延長用）。 */
+        void onInteract();
     }
 
     private final Paint paint = new Paint(Paint.ANTI_ALIAS_FLAG);
     private Listener listener;
     private Bitmap art;
+    private Bitmap artThumb; // 128px縮小キャッシュ（毎フレーム縮小しない）
     private String title = "", artist = "", eventText = "";
     private boolean playing = false;
     private int accent = 0xFF8B9DFF;
@@ -1176,9 +1180,26 @@ final class IslandView extends View {
 
     void setTrack(Bitmap art, String title, String artist,
                   boolean playing, int accent) {
-        this.art = art;
-        this.title = title != null ? title : "";
-        this.artist = artist != null ? artist : "";
+        String nt = title != null ? title : "";
+        String na = artist != null ? artist : "";
+        boolean same = this.art == art && this.title.equals(nt)
+                && this.artist.equals(na) && this.playing == playing
+                && this.accent == accent;
+        if (same) return; // 変化なし: 再描画スキップ
+        if (this.art != art) {
+            this.art = art;
+            artThumb = null;
+            if (art != null && !art.isRecycled()
+                    && (art.getWidth() > 128 || art.getHeight() > 128)) {
+                try {
+                    artThumb = Bitmap.createScaledBitmap(art, 128, 128, true);
+                } catch (Exception ignored) {
+                    artThumb = null;
+                }
+            }
+        }
+        this.title = nt;
+        this.artist = na;
         this.playing = playing;
         this.accent = accent;
         invalidate();
@@ -1213,7 +1234,7 @@ final class IslandView extends View {
     private void animateMorph(float target) {
         if (morphAnim != null) morphAnim.cancel();
         morphAnim = android.animation.ValueAnimator.ofFloat(morph, target);
-        morphAnim.setDuration(380);
+        morphAnim.setDuration(target > morph ? 240 : 200);
         morphAnim.setInterpolator(
                 new android.view.animation.OvershootInterpolator(0.9f));
         morphAnim.addUpdateListener(a -> {
@@ -1246,27 +1267,35 @@ final class IslandView extends View {
                 downMs = e.getEventTime();
                 downX = e.getX();
                 return true;
-            case MotionEvent.ACTION_UP:
+            case MotionEvent.ACTION_UP: {
                 long dt = e.getEventTime() - downMs;
-                float w = getWidth(), h = getHeight();
-                if (dt > 550) {
+                float w = getWidth();
+                float dp = getResources().getDisplayMetrics().density * uiScale;
+                float dx = e.getX() - downX;
+                if (listener != null) listener.onInteract();
+                if (dt > 550 && Math.abs(dx) < 24f * dp) {
                     if (listener != null) listener.onOpenApp();
-                } else if (isExpanded() && e.getX() > w - 96f * getResources().getDisplayMetrics().density * uiScale) {
-                    // 右側の操作ゾーン: 左半分=再生/一時停止 右半分=次曲
-                    float zoneX = e.getX() - (w - 96f
-                            * getResources().getDisplayMetrics().density * uiScale);
+                } else if (Math.abs(dx) > 44f * dp && dt < 450) {
+                    // ピルを左右スワイプで曲送り（展開しなくても操作できる）
                     if (listener != null) {
-                        if (zoneX < 48f * getResources().getDisplayMetrics().density * uiScale) {
-                            listener.onPlayPause();
-                        } else {
-                            listener.onNext();
-                        }
+                        if (dx < 0) listener.onNext();
+                        else listener.onPrev();
+                    }
+                    if (!isExpanded()) showEvent("", -1f);
+                } else if (isExpanded() && e.getX() > w - 144f * dp) {
+                    // 右側の操作ゾーン: 前曲／再生・一時停止／次曲（各48dp）
+                    float zoneX = e.getX() - (w - 144f * dp);
+                    if (listener != null) {
+                        if (zoneX < 48f * dp) listener.onPrev();
+                        else if (zoneX < 96f * dp) listener.onPlayPause();
+                        else listener.onNext();
                     }
                 } else {
                     toggleExpanded();
                 }
                 performClick();
                 return true;
+            }
         }
         return super.onTouchEvent(e);
     }
@@ -1316,7 +1345,7 @@ final class IslandView extends View {
             clip.addRoundRect(thumbRect, 7f * dp, 7f * dp, Path.Direction.CW);
             canvas.clipPath(clip);
             paint.setFilterBitmap(true);
-            canvas.drawBitmap(art, null, thumbRect, paint);
+            canvas.drawBitmap(artThumb != null ? artThumb : art, null, thumbRect, paint);
             paint.setFilterBitmap(false);
             canvas.restore();
         } else {
@@ -1325,7 +1354,7 @@ final class IslandView extends View {
         }
 
         float textX = tx + thumb + 9f * dp;
-        float controlsW = 96f * dp * m;
+        float controlsW = 144f * dp * m;
         float textMaxW = Math.max(0, w - textX - controlsW - 12f * dp);
         paint.setTextAlign(Paint.Align.LEFT);
         if (volumeFrac >= 0f && m > 0.3f) {
@@ -1368,19 +1397,41 @@ final class IslandView extends View {
             drawMiniWave(canvas, w - waveW - 10f * dp, cy, waveW, dp);
         }
 
-        // 展開時の簡易操作（再生/一時停止・次曲）
+        // 展開時の音楽操作（前曲／再生・一時停止／次曲、各48dpタップ領域）
         if (m > 0.55f) {
             float a = (m - 0.55f) / 0.45f;
-            float btnR = 15f * dp;
+            float btnR = 17f * dp;
+            float prevCx = w - 120f * dp;
             float playCx = w - 72f * dp;
-            float nextCx = w - 30f * dp;
-            paint.setColor(Appearance.withAlpha(accent,
-                    (int) (0x59 * a)));
-            canvas.drawCircle(playCx, cy, btnR, paint);
-            paint.setColor(Appearance.withAlpha(Color.WHITE,
-                    (int) (255 * a)));
+            float nextCx = w - 24f * dp;
             float s = 7f * dp;
             Path icon = new Path();
+            // リキッド素材の円盤（薄いガラス＋縁ハイライト）
+            for (float cx : new float[]{prevCx, playCx, nextCx}) {
+                paint.setStyle(Paint.Style.FILL);
+                paint.setColor(Appearance.withAlpha(
+                        cx == playCx ? accent : Color.WHITE,
+                        (int) ((cx == playCx ? 0x59 : 0x26) * a)));
+                canvas.drawCircle(cx, cy, btnR, paint);
+                paint.setStyle(Paint.Style.STROKE);
+                paint.setStrokeWidth(Math.max(1f, dp));
+                paint.setColor(Appearance.withAlpha(Color.WHITE,
+                        (int) (0x59 * a)));
+                canvas.drawCircle(cx, cy, btnR - 0.5f * dp, paint);
+                paint.setStyle(Paint.Style.FILL);
+            }
+            paint.setColor(Appearance.withAlpha(Color.WHITE,
+                    (int) (255 * a)));
+            // 前曲
+            canvas.drawRect(prevCx - s * 0.95f, cy - s,
+                    prevCx - s * 0.55f, cy + s, paint);
+            icon.moveTo(prevCx + s * 0.9f, cy - s);
+            icon.lineTo(prevCx - s * 0.4f, cy);
+            icon.lineTo(prevCx + s * 0.9f, cy + s);
+            icon.close();
+            canvas.drawPath(icon, paint);
+            // 再生/一時停止
+            icon.reset();
             if (playing) {
                 canvas.drawRect(playCx - s * 0.8f, cy - s,
                         playCx - s * 0.25f, cy + s, paint);
