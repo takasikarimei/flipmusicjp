@@ -1203,12 +1203,14 @@ final class IslandView extends View {
 
     private final Paint paint = new Paint(Paint.ANTI_ALIAS_FLAG);
     private Listener listener;
+    // フレーム寸法が変わる直前の通知（オーバーレイ側が窓x座標を
+    // 同時に補正して中心を動かさないため）
+    private Runnable frameListener;
     private Bitmap art;
     private Bitmap artThumb; // 192px縮小キャッシュ（毎フレーム縮小しない）
     private String title = "", artist = "", eventText = "";
     private boolean playing = false;
     private int accent = 0xFF8B9DFF;
-    private float volumeFrac = -1f; // >=0 のとき音量バー表示
     // 展開時のシーク（再生秒数調整）用
     private long posBaseMs = 0L;      // setProgress時点の再生位置
     private long posBaseAtMs = 0L;    // その時刻（uptimeMillis）
@@ -1226,8 +1228,8 @@ final class IslandView extends View {
     // フレーム（ビュー／窓）自体をピル寸法に合わせるか。展開中・
     // モーフ中だけ展開寸法、収束完了後は小型ピル寸法まで縮める。
     // 固定フレームのままだと透明な帯までタッチを吸ってしまうため。
-    // 配置は中央寄せ＋上寄せなので、リサイズしてもピル中心と
-    // 上端は動かない（windowAnimations=0で横スライドも出ない）。
+    // オーバーレイ側がリサイズと同時に窓x座標を補正し、
+    // ピル中心を動かさない（v5.2.30）。
     private boolean frameExpanded = false;
     private float morphW = 0f, morphH = 0f;
     private final Object morphWKey = new Object();
@@ -1306,6 +1308,29 @@ final class IslandView extends View {
     }
 
     void setListener(Listener l) { listener = l; }
+
+    void setFrameListener(Runnable r) { frameListener = r; }
+
+    /** 現在のフレーム（測り寸法）幅px。onMeasureと同じ計算。 */
+    int frameWidthPx() {
+        android.util.DisplayMetrics dm =
+                getResources().getDisplayMetrics();
+        float dp = dm.density * uiScale;
+        int maxW = dm.widthPixels;
+        float w = frameExpanded
+                ? Math.min(maxW, Math.min(BIG_W, maxW / dp * 0.92f) * dp)
+                : Math.min(maxW,
+                        (cameraPill ? SMALL_W_CAMERA : SMALL_W_PLAIN) * dp);
+        return Math.round(w);
+    }
+
+    private void setFrameExpanded(boolean v) {
+        if (frameExpanded == v) return;
+        frameExpanded = v;
+        // リサイズと同時に窓位置を補正できるよう先に通知する
+        if (frameListener != null) frameListener.run();
+        requestLayout();
+    }
 
     /** インカメ位置プリセット用: 通常時ピルを小さくする（メイン画面のみ）。 */
     void setCameraPill(boolean v) {
@@ -1469,27 +1494,25 @@ final class IslandView extends View {
             appear = 0f;
             // 隠れている間に収束が終わらなかった場合も、次に
             // 出るときは到達先の寸法で測る
-            frameExpanded = morphTarget > 0.5f;
+            setFrameExpanded(morphTarget > 0.5f);
         }
     }
 
     /** イベント表示（曲変更・音量等）で拡大する。 */
-    void showEvent(String text, float volFrac) {
+    void showEvent(String text) {
         eventText = text != null ? text : "";
-        volumeFrac = volFrac;
         animateMorph(1f);
         invalidate();
     }
 
     void collapse() {
-        volumeFrac = -1f;
         eventText = "";
         animateMorph(0f);
     }
 
     void toggleExpanded() {
         if (isExpanded()) collapse();
-        else { volumeFrac = -1f; eventText = ""; animateMorph(1f); }
+        else { eventText = ""; animateMorph(1f); }
     }
 
     private void animateMorph(float target) {
@@ -1500,10 +1523,9 @@ final class IslandView extends View {
         // 中心は常にピル中心＝カメラ位置に固定され、まっすぐ伸縮する。
         Springs.cancel(morphWKey);
         morphTarget = target;
-        if (target > 0.5f && !frameExpanded) {
-            // 展開モーフの前にフレームを広げる（中心・上端は不変）
-            frameExpanded = true;
-            requestLayout();
+        if (target > 0.5f) {
+            // 展開モーフの前にフレームを広げる（中心は窓x補正で不変）
+            setFrameExpanded(true);
         }
         boolean expanding = target > morphH;
         Springs.animate(morphHKey, morphH, target,
@@ -1518,10 +1540,7 @@ final class IslandView extends View {
                         invalidate();
                     }
                 }, () -> {
-                    if (morphTarget <= 0.5f && frameExpanded) {
-                        frameExpanded = false;
-                        requestLayout();
-                    }
+                    if (morphTarget <= 0.5f) setFrameExpanded(false);
                 });
     }
 
@@ -1604,7 +1623,7 @@ final class IslandView extends View {
                 float dp0 = getResources().getDisplayMetrics().density
                         * uiScale;
                 // 展開時のシークバー付近を掴んだらスクラブ開始
-                if (isExpanded() && volumeFrac < 0f && durationMs > 0
+                if (isExpanded() && durationMs > 0
                         && Math.abs(ey - seekBarY(pill.height(), dp0))
                                 < 20f * dp0) {
                     scrubbing = true;
@@ -1682,7 +1701,7 @@ final class IslandView extends View {
                         if (dx < 0) listener.onNext();
                         else listener.onPrev();
                     }
-                    if (!isExpanded()) showEvent("", -1f);
+                    if (!isExpanded()) showEvent("");
                 } else if (isExpanded() && ey > pill.height() - 40f * dp
                         && Math.abs(ex - w / 2f) < 84f * dp) {
                     // 下段中央の操作ゾーン（各56dp）
@@ -1696,7 +1715,7 @@ final class IslandView extends View {
                     // ダブルタップ: アイランドを拡大させてからアプリへ戻る
                     // （ピルが膨らんで画面へつながる遷移に見せる）
                     lastTapMs = 0L;
-                    showEvent("", -1f);
+                    showEvent("");
                     postDelayed(() -> {
                         if (listener != null) listener.onOpenApp();
                     }, 230);
@@ -1831,31 +1850,6 @@ final class IslandView extends View {
         float textMaxW = Math.max(0f, textRight - textX);
         paint.setTextAlign(Paint.Align.LEFT);
         paint.setLetterSpacing(-0.01f);
-        if (volumeFrac >= 0f) {
-            paint.setColor(Color.WHITE);
-            paint.setFakeBoldText(true);
-            paint.setTextSize(15f * dp);
-            canvas.drawText(ellipsize("音量", paint, textMaxW),
-                    textX, topCy + 5f * dp, paint);
-            paint.setFakeBoldText(false);
-            // 下段の音量バー（白）＋右端に％
-            float barX = 18f * dp;
-            float barW = w - 36f * dp - 44f * dp;
-            float barY = seekBarY(h, dp) - 3f * dp;
-            paint.setColor(0x40FFFFFF);
-            canvas.drawRoundRect(new RectF(barX, barY, barX + barW,
-                    barY + 6f * dp), 3f * dp, 3f * dp, paint);
-            paint.setColor(Color.WHITE);
-            canvas.drawRoundRect(new RectF(barX, barY,
-                    barX + barW * clamp01(volumeFrac), barY + 6f * dp),
-                    3f * dp, 3f * dp, paint);
-            paint.setTextAlign(Paint.Align.RIGHT);
-            paint.setTextSize(13f * dp);
-            paint.setColor(0xCCFFFFFF);
-            canvas.drawText(Math.round(volumeFrac * 100f) + "%",
-                    w - 18f * dp, barY + 6f * dp, paint);
-            paint.setTextAlign(Paint.Align.LEFT);
-        } else {
             String head = !eventText.isEmpty() ? eventText : title;
             String sub = !eventText.isEmpty() ? title : artist;
             paint.setColor(Color.WHITE);
@@ -1920,7 +1914,6 @@ final class IslandView extends View {
                 drawTransport(canvas, w / 2f + 56f * dp, btnCy,
                         9f * dp * grow, 1, ca);
             }
-        }
         paint.setLetterSpacing(0f);
         canvas.restoreToCount(layer);
     }

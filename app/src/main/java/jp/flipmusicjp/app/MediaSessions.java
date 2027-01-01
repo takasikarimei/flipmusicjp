@@ -141,6 +141,102 @@ final class MediaSessions {
         }
     }
 
+    static String artUriOf(MediaController mc) {
+        if (mc == null) return null;
+        try {
+            MediaMetadata m = mc.getMetadata();
+            if (m == null) return null;
+            String u = m.getString(MediaMetadata.METADATA_KEY_ALBUM_ART_URI);
+            if (u == null) u = m.getString(MediaMetadata.METADATA_KEY_ART_URI);
+            if (u == null) {
+                u = m.getString(MediaMetadata.METADATA_KEY_DISPLAY_ICON_URI);
+            }
+            return u;
+        } catch (Exception e) {
+            return null;
+        }
+    }
+
+    /**
+     * ジャケットをURI（Spotify CDN高解像度候補含む）→iTunes検索の順で
+     * 取得する（オーバーレイ用フォールバック、背景スレッドで呼ぶ）。
+     * メタデータBitmapがプレースホルダーのまま届く場合の差し替え用。
+     */
+    static Bitmap fetchArt(Context c, String title, String artist,
+                           String uri) {
+        if (uri != null && uri.contains("scdn.co")) {
+            int idx = uri.indexOf("ab67616d");
+            if (idx >= 0 && uri.length() >= idx + 16) {
+                for (String code : new String[]{"0000b273", "00001e02"}) {
+                    Bitmap b = loadArtUri(c, uri.substring(0, idx + 8)
+                            + code + uri.substring(idx + 16));
+                    if (b != null) return b;
+                }
+            }
+        }
+        Bitmap b = loadArtUri(c, uri);
+        if (b != null) return b;
+        if (title == null || title.isEmpty()) return null;
+        try {
+            String term = title + (artist != null && !artist.isEmpty()
+                    ? " " + artist.split(",")[0].trim() : "");
+            String url = "https://itunes.apple.com/search?media=music"
+                    + "&entity=song&limit=1&term="
+                    + java.net.URLEncoder.encode(term, "UTF-8");
+            java.net.HttpURLConnection conn = (java.net.HttpURLConnection)
+                    new java.net.URL(url).openConnection();
+            conn.setConnectTimeout(2500);
+            conn.setReadTimeout(4000);
+            if (conn.getResponseCode() != 200) return null;
+            String json;
+            try (java.io.InputStream in = conn.getInputStream();
+                 java.io.ByteArrayOutputStream bos =
+                         new java.io.ByteArrayOutputStream()) {
+                byte[] buf = new byte[8192];
+                int n;
+                while ((n = in.read(buf)) > 0) bos.write(buf, 0, n);
+                json = bos.toString("UTF-8");
+            }
+            java.util.regex.Matcher m = java.util.regex.Pattern
+                    .compile("\"artworkUrl100\"\\s*:\\s*\"([^\"]+)\"")
+                    .matcher(json);
+            if (!m.find()) return null;
+            return loadArtUri(c,
+                    m.group(1).replace("100x100bb", "800x800bb"));
+        } catch (Exception e) {
+            return null;
+        }
+    }
+
+    private static Bitmap loadArtUri(Context c, String uriStr) {
+        if (uriStr == null || uriStr.isEmpty()) return null;
+        try {
+            java.io.InputStream in;
+            if (uriStr.startsWith("content://")) {
+                in = c.getContentResolver()
+                        .openInputStream(android.net.Uri.parse(uriStr));
+            } else if (uriStr.startsWith("http://")
+                    || uriStr.startsWith("https://")) {
+                java.net.HttpURLConnection conn =
+                        (java.net.HttpURLConnection)
+                                new java.net.URL(uriStr).openConnection();
+                conn.setConnectTimeout(2500);
+                conn.setReadTimeout(4000);
+                conn.setInstanceFollowRedirects(true);
+                if (conn.getResponseCode() != 200) return null;
+                in = conn.getInputStream();
+            } else {
+                return null;
+            }
+            if (in == null) return null;
+            try (java.io.InputStream src = in) {
+                return android.graphics.BitmapFactory.decodeStream(src);
+            }
+        } catch (Exception e) {
+            return null;
+        }
+    }
+
     static String titleOf(MediaController mc) {
         if (mc == null) return null;
         try {

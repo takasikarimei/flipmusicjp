@@ -6,7 +6,6 @@ import android.content.Intent;
 import android.content.IntentFilter;
 import android.graphics.PixelFormat;
 import android.hardware.display.DisplayManager;
-import android.media.AudioManager;
 import android.media.session.MediaController;
 import android.media.session.MediaSessionManager;
 import android.os.Build;
@@ -70,6 +69,12 @@ final class IslandController {
     // 別コピーが届いてポップ／再生成が繰り返されるのを防ぐ）
     private android.graphics.Bitmap lastArt;
     private String lastArtKey = "";
+    // URI/iTunesから取得したジャケット（プレースホルダー差し替え用）
+    private android.graphics.Bitmap fetchedArt;
+    private String fetchedArtKey = "";
+    private String artFetchKey = ""; // 取得中／取得済みの曲キー
+    // ピル中心の画面x座標px（フレームリサイズ時の窓x補正用）
+    private int centerXPx = Integer.MIN_VALUE;
     // 非表示のデバウンス（一瞬だけ判定が反転しても消えない）
     private final Runnable pendingHide = () -> {
         // 期限時点でもう一度判定し、本当に隠すべきときだけ隠す
@@ -82,12 +87,9 @@ final class IslandController {
         @Override public void run() {
             if (destroyed) return;
             applyIslandLayout();
-            if (island != null && islandShown) {
-                MediaController mc = watched != null
-                        ? watched : MediaSessions.pick(context);
-                island.setProgress(MediaSessions.positionOf(mc),
-                        MediaSessions.durationOf(mc));
-            }
+            // メタデータを読み直す（後から届くジャケットの反映と
+            // 取得失敗時の再試行のため）
+            refresh(false);
             updateVisibility();
             handler.postDelayed(this, 1500);
         }
@@ -135,10 +137,8 @@ final class IslandController {
             } else if (Intent.ACTION_SCREEN_ON.equals(action)) {
                 updateVisibility();
                 refresh(false);
-            } else if ("android.media.VOLUME_CHANGED_ACTION".equals(action)) {
-                showVolumeEvent();
             } else if (Intent.ACTION_POWER_CONNECTED.equals(action)) {
-                showEvent("充電開始", -1f);
+                showEvent("充電開始");
             }
         }
     };
@@ -208,7 +208,21 @@ final class IslandController {
             islandLp.setFitInsetsTypes(0);
             islandLp.setFitInsetsSides(0);
         }
-        islandLp.gravity = Gravity.TOP | Gravity.CENTER_HORIZONTAL;
+        // 左上基準で置き、中心xから窓xを自前計算する。フレーム
+        // リサイズと同時にxを補正しないと中心がずれて横に動く。
+        islandLp.gravity = Gravity.TOP | Gravity.LEFT;
+        island.setFrameListener(() -> {
+            if (centerXPx == Integer.MIN_VALUE || islandLp == null) return;
+            int nx = centerXPx - island.frameWidthPx() / 2;
+            if (nx != islandLp.x) {
+                islandLp.x = nx;
+                lastLpX = nx;
+                if (islandAdded && wm != null) {
+                    try { wm.updateViewLayout(island, islandLp); }
+                    catch (Exception ignored) {}
+                }
+            }
+        });
         // フレーム変更時のウィンドウアニメーションを切る
         // （リサイズ時に中央へ戻る横スライドが出るのを防ぐ）
         islandLp.windowAnimations = 0;
@@ -227,7 +241,6 @@ final class IslandController {
         filter.addAction(Intent.ACTION_SCREEN_OFF);
         filter.addAction(Intent.ACTION_SCREEN_ON);
         filter.addAction(Intent.ACTION_POWER_CONNECTED);
-        filter.addAction("android.media.VOLUME_CHANGED_ACTION");
         try {
             context.registerReceiver(receiver, filter);
             receiverRegistered = true;
@@ -305,7 +318,8 @@ final class IslandController {
             appliedOffsetY = offsetY;
             appliedCover = cover;
         }
-        int nx = Math.round(offsetX * density);
+        centerXPx = dm.widthPixels / 2 + Math.round(offsetX * density);
+        int nx = centerXPx - island.frameWidthPx() / 2;
         int ny = Math.round((8 + offsetY) * density);
         if (nx != lastLpX || ny != lastLpY) {
             lastLpX = nx;
@@ -383,21 +397,25 @@ final class IslandController {
         if (island != null) {
             String artKey = (title != null ? title : "") + "\n"
                     + (artist != null ? artist : "");
-            android.graphics.Bitmap art;
-            if (artKey.equals(lastArtKey) && lastArt != null
-                    && !lastArt.isRecycled()) {
-                art = lastArt;
+            // 同一曲でもメタデータを毎回読み直す。Spotifyが先に
+            // プレースホルダーを渡し後から本物が届く場合があるため、
+            // キャッシュ優先で固定しない。
+            android.graphics.Bitmap art = MediaSessions.artOf(mc);
+            if (artKey.equals(fetchedArtKey) && fetchedArt != null
+                    && !fetchedArt.isRecycled()) {
+                // URI/iTunes取得分を優先（プレースホルダー差し替え）
+                art = fetchedArt;
             } else {
-                art = MediaSessions.artOf(mc);
-                // ジャケットが後から届く場合があるため、
-                // 取れたときだけキャッシュを確定する
-                if (art != null) {
-                    lastArt = art;
-                    lastArtKey = artKey;
-                } else if (!artKey.equals(lastArtKey)) {
-                    lastArt = null;
-                    lastArtKey = artKey;
+                maybeFetchArt(artKey, title, artist,
+                        MediaSessions.artUriOf(mc));
+                if (art == null && artKey.equals(lastArtKey)
+                        && lastArt != null && !lastArt.isRecycled()) {
+                    art = lastArt;
                 }
+            }
+            if (art != null) {
+                lastArt = art;
+                lastArtKey = artKey;
             }
             island.setTrack(art,
                     title != null ? title : "",
@@ -420,34 +438,45 @@ final class IslandController {
         // 曲送りした直後（4秒以内）だけ従来どおり展開する。
         if (metadataChanged && titleChanged
                 && SystemClock.uptimeMillis() - lastManualSkipMs < 4000L) {
-            showEvent("", -1f);
+            showEvent("");
         } else if (playing != lastPlaying && title != null && !title.isEmpty()) {
-            showEvent(playing ? "再生中" : "一時停止", -1f);
+            showEvent(playing ? "再生中" : "一時停止");
         }
         if (title != null) lastTitle = title;
         lastPlaying = playing;
         updateVisibility();
     }
 
-    private void showVolumeEvent() {
-        try {
-            AudioManager am = (AudioManager)
-                    context.getSystemService(Context.AUDIO_SERVICE);
-            if (am == null) return;
-            int cur = am.getStreamVolume(AudioManager.STREAM_MUSIC);
-            int max = am.getStreamMaxVolume(AudioManager.STREAM_MUSIC);
-            float f = max <= 0 ? 0f : (float) cur / (float) max;
-            showEvent("", f);
-        } catch (Exception ignored) {}
+    /** ジャケットをURI/iTunesから背景取得し、取れたら即反映する。
+     *  失敗時は artFetchKey を戻し、定期チェックで再試行する。 */
+    private void maybeFetchArt(String artKey, String title, String artist,
+                               String uri) {
+        if (artKey == null || artKey.trim().isEmpty()
+                || artKey.equals(artFetchKey)) return;
+        artFetchKey = artKey;
+        new Thread(() -> {
+            android.graphics.Bitmap b =
+                    MediaSessions.fetchArt(context, title, artist, uri);
+            handler.post(() -> {
+                if (destroyed) return;
+                if (b != null && !b.isRecycled()) {
+                    fetchedArt = b;
+                    fetchedArtKey = artKey;
+                    refresh(false);
+                } else if (artKey.equals(artFetchKey)) {
+                    artFetchKey = ""; // 次の定期チェックで再試行
+                }
+            });
+        }).start();
     }
 
-    private void showEvent(String text, float volFrac) {
+    private void showEvent(String text) {
         if (!playingGate()) return;
         if (island == null || MainActivity.isForeground()
                 || MainActivity.isSettingsOpen()
                 || Displays.islandHiddenOnCover(context)) return;
         updateVisibility();
-        island.showEvent(text, volFrac);
+        island.showEvent(text);
         handler.removeCallbacks(collapseRunnable);
         handler.postDelayed(collapseRunnable, 3200);
     }

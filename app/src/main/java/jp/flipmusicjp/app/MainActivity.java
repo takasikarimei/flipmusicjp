@@ -303,7 +303,7 @@ public class MainActivity extends Activity {
                         shakePeaks = 0;
                         haptic(playBtn);
                         cmd(2);
-                        islandEvent("シェイクで次の曲", -1f);
+                        islandEvent("シェイクで次の曲");
                     }
                 }
             }
@@ -2580,7 +2580,7 @@ public class MainActivity extends Activity {
                 am.setAndAllowWhileIdle(AlarmManager.RTC_WAKEUP, end, pi);
             }
             toast(minutes + "分後に再生を止めます");
-            islandEvent("スリープ " + minutes + "分", -1f);
+            islandEvent("スリープ " + minutes + "分");
         }
         haptic(gearBtn);
         updateSleepLabel();
@@ -4699,7 +4699,7 @@ public class MainActivity extends Activity {
         // 自分で曲送りした直後（4秒以内）だけ従来どおり展開する。
         if (trackChanged && !currentTitle.isEmpty() && resumed
                 && SystemClock.uptimeMillis() - lastManualSkipMs < 4000L) {
-            islandEvent("", -1f);
+            islandEvent("");
         }
     }
 
@@ -5188,7 +5188,7 @@ public class MainActivity extends Activity {
         playBtn.setPlaying(playing);
         if (island != null) island.setPlaying(playing);
         if (wasPlaying != playing && resumed && !currentTitle.isEmpty()) {
-            islandEvent(playing ? "再生中" : "一時停止", -1f);
+            islandEvent(playing ? "再生中" : "一時停止");
         }
         if (wasPlaying != playing && resumed && !aodDimmed) {
             // 再生/一時停止で操作まわり全体が小さく弾む
@@ -5393,14 +5393,14 @@ public class MainActivity extends Activity {
         // オフ設定でも調節中は見えるよう直接表示する
         island.setTrack(currentArt, currentTitle, currentArtist, playing,
                 displayedAccent != 0 ? displayedAccent : targetAccent());
-        island.showEvent("位置プレビュー", -1f);
+        island.showEvent("位置プレビュー");
         handler.removeCallbacks(collapseIslandRunnable);
         handler.postDelayed(collapseIslandRunnable, 3200);
     }
 
     /** 独自音量オーバーレイを表示し、1.6秒後にフェードアウトする。 */
     /** アイランドにイベント表示（数秒で収束）。アプリ内アイランド有効時のみ。 */
-    private void islandEvent(String text, float volFrac) {
+    private void islandEvent(String text) {
         if (island == null || Prefs.islandMode(this) == 0 || aodDimmed) return;
         if (!islandPlayingGate()) return;
         // アプリ内ではアイランドを出さない（設定ON時、既定ON）
@@ -5414,25 +5414,14 @@ public class MainActivity extends Activity {
         island.setVisibility(View.VISIBLE);
         island.setTrack(currentArt, currentTitle, currentArtist, playing,
                 displayedAccent != 0 ? displayedAccent : targetAccent());
-        island.showEvent(text, volFrac);
+        island.showEvent(text);
         handler.removeCallbacks(collapseIslandRunnable);
         handler.postDelayed(collapseIslandRunnable, 3200);
     }
 
     private void showVolumeOverlay() {
         if (volumeOverlay == null || audio == null) return;
-        // アイランド有効時は音量もアイランドで見せ、二重表示しない
-        boolean islandUsable = Prefs.islandMode(this) != 0 && !aodDimmed
-                && islandPlayingGate()
-                && island != null && !Prefs.islandHideInApp(this)
-                && !(Prefs.islandHideOnCover(this) && isCoverScreen());
-        if (islandUsable) {
-            int cur0 = audio.getStreamVolume(AudioManager.STREAM_MUSIC);
-            int max0 = audio.getStreamMaxVolume(AudioManager.STREAM_MUSIC);
-            float f0 = max0 <= 0 ? 0f : (float) cur0 / (float) max0;
-            islandEvent("", f0);
-            return;
-        }
+        // 音量はアイランドに出さず、独自オーバーレイだけで見せる
         int cur = audio.getStreamVolume(AudioManager.STREAM_MUSIC);
         int max = audio.getStreamMaxVolume(AudioManager.STREAM_MUSIC);
         boolean muted = false;
