@@ -1080,7 +1080,8 @@ public class MainActivity extends Activity {
                 "5. 自動表示と重ねて表示",
                 "6. ダイナミックアイランド風表示",
                 "7. ビジュアライザーの音の取り方",
-                "8. テーマを選ぶ",
+                "8. Spotifyプレイリスト（任意）",
+                "9. テーマを選ぶ",
                 "セットアップ完了",
         };
         String[] descs = {
@@ -1091,6 +1092,7 @@ public class MainActivity extends Activity {
                 "閉じた状態でカバー画面を点けたら自動で表示できます。「他のアプリの上に表示」許可が必要です。Shizuku許可済みならシェル権限でカバー画面へ直接起動を試みます（Good Lockなし運用の要です）。",
                 "他アプリ使用中に上部へ黒いピルを表示できます。常時表示には重ねて表示の許可が必要です。",
                 "既定はシミュレーションです。実音声に反応させたい場合は Shizuku（マイク不要）かマイク許可を選べます。あとから設定でも変えられます。",
+                "任意です。カバー画面の「リスト」からSpotifyのプレイリストを選んで再生できます。登録なしでも、Spotifyでコピーしたプレイリストの共有リンクを貼って保存すれば使えます。自分のプレイリスト一覧まで出したい場合は、任意でSpotify連携（自分のClient ID＋PKCE）もできます。Client Secretは不要です（入力しないでください）。やらなくても基本機能は使え、あとから設定→Spotifyプレイリストでもできます。",
                 "見た目のテーマを選んでください。ジャケット連動カラーも設定で変えられます。",
                 "おつかれさまでした。設定はあとからいつでも変更できます。初回セットアップは設定から再実行もできます。",
         };
@@ -1119,6 +1121,9 @@ public class MainActivity extends Activity {
                 + " / 重ねて表示: " + (canDrawOverlays() ? "許可済み ✓" : "未許可");
         else if (wizardStep == 2) state = ShizukuHelper.isGranted(this)
                 ? "現在の状態: Shizuku許可済み ✓" : "現在の状態: 未許可（任意）";
+        else if (wizardStep == 7) state = "現在の状態: 保存リスト "
+                + SpotifyPlaylists.manualItems(this).size() + "件 / Spotify連携: "
+                + (SpotifyPlaylists.isLinked(this) ? "連携中 ✓" : "未連携（任意）");
         if (!state.isEmpty()) {
             TextView st = tv(state, 13, accent, true);
             st.setGravity(Gravity.LEFT);
@@ -1206,6 +1211,99 @@ public class MainActivity extends Activity {
                         });
             }
         } else if (wizardStep == 7) {
+            // Spotifyプレイリスト（任意）: 登録なし保存＋任意のWeb API連携
+            TextView manualHead = tv("登録なしで使う（共有リンクを貼るだけ）",
+                    13, 0xE6FFFFFF, true);
+            manualHead.setGravity(Gravity.LEFT);
+            LinearLayout.LayoutParams mhLp = new LinearLayout.LayoutParams(
+                    LinearLayout.LayoutParams.MATCH_PARENT,
+                    LinearLayout.LayoutParams.WRAP_CONTENT);
+            mhLp.setMargins(0, dp(12), 0, 0);
+            options.addView(manualHead, mhLp);
+            EditText nameInput = settingsInput("名前（例: お気に入り）", "",
+                    InputType.TYPE_CLASS_TEXT);
+            LinearLayout.LayoutParams wnLp = new LinearLayout.LayoutParams(
+                    LinearLayout.LayoutParams.MATCH_PARENT,
+                    LinearLayout.LayoutParams.WRAP_CONTENT);
+            wnLp.setMargins(0, dp(8), 0, 0);
+            options.addView(nameInput, wnLp);
+            EditText urlInput = settingsInput(
+                    "プレイリストURL / URIを貼る", "",
+                    InputType.TYPE_CLASS_TEXT
+                            | InputType.TYPE_TEXT_VARIATION_URI);
+            LinearLayout.LayoutParams wuLp = new LinearLayout.LayoutParams(
+                    LinearLayout.LayoutParams.MATCH_PARENT,
+                    LinearLayout.LayoutParams.WRAP_CONTENT);
+            wuLp.setMargins(0, dp(8), 0, 0);
+            options.addView(urlInput, wuLp);
+            addWizardAction(options, "プレイリストを保存", () -> {
+                String id = SpotifyPlaylists.parsePlaylistId(
+                        urlInput.getText().toString());
+                if (id == null) {
+                    toast("プレイリストのURL/URIを確認してください"
+                            + "（open.spotify.com/playlist/… の形）");
+                    return;
+                }
+                String name = nameInput.getText().toString().trim();
+                SpotifyPlaylists.addManual(this,
+                        name.isEmpty() ? "プレイリスト" : name, id);
+                toast("保存しました。「リスト」から再生できます");
+                buildWizardStep();
+            });
+
+            TextView apiHead = tv("Spotify連携（任意・Web API）",
+                    13, 0xE6FFFFFF, true);
+            apiHead.setGravity(Gravity.LEFT);
+            LinearLayout.LayoutParams wahLp = new LinearLayout.LayoutParams(
+                    LinearLayout.LayoutParams.MATCH_PARENT,
+                    LinearLayout.LayoutParams.WRAP_CONTENT);
+            wahLp.setMargins(0, dp(18), 0, dp(6));
+            options.addView(apiHead, wahLp);
+            TextView apiNote = tv("連携すると自分のプレイリスト一覧"
+                    + "（画像・曲数付き）が「リスト」に出て、そのまま再生できます。"
+                    + "連携には自分でSpotifyの開発者登録が必要です（自己責任）:\n"
+                    + "1. developer.spotify.com/dashboard でアプリを作成\n"
+                    + "2. Redirect URIに flipmusicjp://spotify-callback を登録\n"
+                    + "3. Web APIにチェックして保存\n"
+                    + "4. Client IDを下に貼って「Spotifyと連携」\n"
+                    + "Client Secretは不要です（入力しないでください）。"
+                    + "再生にはSpotify Premiumと再生先デバイスが必要です。"
+                    + "開発モードのアプリは、所有者にPremiumが必要で、"
+                    + "使えるのは許可リストに入れた最大5人までです。"
+                    + "トークンはこの端末の中だけに保存されます。",
+                    11, 0xCCFFFFFF, false);
+            apiNote.setGravity(Gravity.LEFT);
+            options.addView(apiNote);
+            EditText clientInput = settingsInput("Client IDを貼る",
+                    SpotifyPlaylists.clientId(this),
+                    InputType.TYPE_CLASS_TEXT
+                            | InputType.TYPE_TEXT_FLAG_NO_SUGGESTIONS);
+            LinearLayout.LayoutParams wcLp = new LinearLayout.LayoutParams(
+                    LinearLayout.LayoutParams.MATCH_PARENT,
+                    LinearLayout.LayoutParams.WRAP_CONTENT);
+            wcLp.setMargins(0, dp(8), 0, 0);
+            options.addView(clientInput, wcLp);
+            boolean linked = SpotifyPlaylists.isLinked(this);
+            addWizardAction(options,
+                    linked ? "Spotifyと再連携する" : "Spotifyと連携", () -> {
+                String clientId = clientInput.getText().toString().trim();
+                if (!clientId.matches("[A-Za-z0-9_-]{10,64}")) {
+                    toast("Client IDを確認してください");
+                    return;
+                }
+                SpotifyPlaylists.setClientId(this, clientId);
+                try {
+                    String url = SpotifyPlaylists.buildAuthUrl(this, clientId);
+                    startActivity(new Intent(Intent.ACTION_VIEW, Uri.parse(url)));
+                    toast("ブラウザでSpotifyの許可をしてください");
+                } catch (Exception e) {
+                    toast("連携を開始できませんでした");
+                }
+            });
+            // 明確なスキップボタン（このステップは任意）
+            addWizardAction(options, "このステップをスキップ", () ->
+                    startWizard(wizardStep + 1));
+        } else if (wizardStep == 8) {
             for (int i = 0; i < Appearance.THEMES.length; i++) {
                 final int idx = i;
                 addWizardChoice(options, Appearance.THEMES[i].name,

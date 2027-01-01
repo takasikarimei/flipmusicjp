@@ -321,6 +321,11 @@ Shizukuの再開が必要で、One UIの制限で出ない場合もあります
   しました。初回ウィザードはShizukuをGood Lockより前に案内し、
   自動表示ではShizuku許可済みのときシェル権限でカバー画面へ
   直接起動を試みます（Good Lockなし運用の試行。実機未確認）。
+  v5.2.18では、初回セットアップウィザードに**Spotifyプレイリスト**
+  のステップ（任意・スキップボタン付き）を追加しました。登録なしの
+  共有リンク保存と、任意のSpotify連携（Client ID入力・手順案内、
+  Client Secretは入力させません）の両方をその場で案内します。
+  スキップしてもあとから設定→Spotifyプレイリストで同じことができます。
 - **Spotifyプレイリスト**（v5.2.17）: 上部の「リスト」で一覧シートが
   開き、タップで再生します。保存リストは長押しで削除できます。
   詳細は下記「Spotifyプレイリスト」を参照してください
@@ -442,7 +447,8 @@ Z Flip6 のカバー画面は、標準では一部の対応アプリしか表示
 ### 登録なしで使う（おすすめの入口）
 
 1. Spotifyアプリでプレイリストを開き、共有からリンクをコピー
-2. FlipMusic JP の **設定 → Spotifyプレイリスト** で、名前と
+2. FlipMusic JP の **設定 → Spotifyプレイリスト**（または初回
+   セットアップウィザードのSpotifyステップ、任意）で、名前と
    URL（`open.spotify.com/playlist/…`）またはURI
    （`spotify:playlist:…`）を貼って **「プレイリストを保存」**
 3. 上部の「リスト」からタップすると、Spotifyのメディアセッションへ
@@ -461,7 +467,8 @@ Z Flip6 のカバー画面は、標準では一部の対応アプリしか表示
    でアプリを作成
 2. **Redirect URI** に `flipmusicjp://spotify-callback` を登録
 3. **Web API** にチェックして保存
-4. **Client ID** を FlipMusic JP の設定 → Spotifyプレイリストに貼り、
+4. **Client ID** を FlipMusic JP の設定 → Spotifyプレイリスト
+   （または初回セットアップウィザードのSpotifyステップ）に貼り、
    **「Spotifyと連携」** をタップしてブラウザで許可
 
 - **Client Secretは不要です。入力しないでください**
