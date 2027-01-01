@@ -424,10 +424,9 @@ final class Prefs {
     }
 
     /**
-     * 再生中のみアイランドを表示（v5.2.28、既定ON）。
-     * 一時停止・停止・セッションなしでは出さず、音量・充電等の
-     * イベントでも出さない（一時停止直後の短い猶予のみ例外）。
-     * OFFで従来どおり非再生時も表示する。
+     * 曲がある間だけアイランドを表示（v5.2.28、既定ON）。
+     * 一時停止中も表示を維持し、セッション終了・曲なし・停止状態
+     * の場合のみ消す（v5.2.32）。OFFで曲が無くても表示する。
      */
     static boolean islandOnlyPlaying(Context c) {
         return getBool(c, "island_only_playing", true);
@@ -436,8 +435,9 @@ final class Prefs {
         putBool(c, "island_only_playing", v);
     }
 
-    /** 再生中は左側ステータスバー（時刻・メディアチップ）を
-     *  Shizukuで隠す（v5.2.31、既定ON）。停止で元に戻す。 */
+    /** 曲がある間（一時停止中も含む）左側ステータスバー
+     *  （時刻・メディアチップ）をShizukuで隠す（v5.2.31、既定ON）。
+     *  セッション終了・曲なしで元に戻す。 */
     static boolean hideLeftStatusWhilePlaying(Context c) {
         return getBool(c, "hide_left_status_playing", true);
     }

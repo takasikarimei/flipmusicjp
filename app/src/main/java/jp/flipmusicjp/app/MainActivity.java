@@ -105,21 +105,11 @@ public class MainActivity extends Activity {
     private LinearLayout volumeRow, seekBox, topRow;
     private IslandView island;
     private boolean islandPreviewing = false;
-    // 一時停止直後の猶予（この時刻までは「一時停止」表示を残す）
-    private long islandPauseGraceUntilMs = 0L;
-    private final Runnable islandGraceHideRunnable = () -> {
-        if (!this.playing && island != null && !islandPreviewing
-                && Prefs.islandOnlyPlaying(this)) {
-            island.collapse();
-            island.setVisibility(View.GONE);
-        }
-    };
-
-    /** 再生中のみ表示（設定ON時）。位置プレビュー中は例外。 */
+    /** 曲がある間だけ表示（設定ON時）。一時停止中も消さない。
+     *  セッション終了・曲なしの場合のみ隠す。位置プレビュー中は例外。 */
     private boolean islandPlayingGate() {
         if (islandPreviewing || !Prefs.islandOnlyPlaying(this)) return true;
-        return playing
-                || SystemClock.uptimeMillis() < islandPauseGraceUntilMs;
+        return MediaSessions.hasTrackSession(controller);
     }
     private final Runnable collapseIslandRunnable = this::collapseIsland;
 
@@ -1219,7 +1209,7 @@ public class MainActivity extends Activity {
                             buildWizardStep();
                         });
             }
-            addToggle(options, "再生中のみアイランドを表示",
+            addToggle(options, "曲がある間だけアイランドを表示（一時停止中も表示）",
                     Prefs.islandOnlyPlaying(this), c -> {
                         Prefs.setIslandOnlyPlaying(this, c);
                         applyAppearance();
@@ -1667,7 +1657,7 @@ public class MainActivity extends Activity {
                     Prefs.setIslandHideInApp(this, c);
                     applyAppearance();
                 });
-        addToggle(options, "再生中のみアイランドを表示",
+        addToggle(options, "曲がある間だけアイランドを表示（一時停止中も表示）",
                 Prefs.islandOnlyPlaying(this), c -> {
                     Prefs.setIslandOnlyPlaying(this, c);
                     applyAppearance();
@@ -3900,13 +3890,13 @@ public class MainActivity extends Activity {
                     toast(c ? "アプリ内ではアイランドを出しません"
                             : "アプリ内でもアイランドを出します");
                 });
-        addToggle(sheetContent, "再生中のみアイランドを表示",
+        addToggle(sheetContent, "曲がある間だけアイランドを表示（一時停止中も表示）",
                 Prefs.islandOnlyPlaying(this), c -> {
                     Prefs.setIslandOnlyPlaying(this, c);
                     applyAppearance();
                     IslandController.refreshAll();
-                    toast(c ? "再生中のみアイランドを出します"
-                            : "非再生時もアイランドを出します");
+                    toast(c ? "曲がある間だけアイランドを出します（一時停止中も表示）"
+                            : "曲が無くてもアイランドを出します");
                 });
         TextView coverDiag = tv(Displays.diagnostics(this),
                 11, 0xCCFFFFFF, false);
@@ -3914,11 +3904,11 @@ public class MainActivity extends Activity {
         sheetContent.addView(coverDiag);
         // ステータスバーのメディアチップ（Now Bar）とアイランドの重なり対策
         addToggle(sheetContent,
-                "再生中は左側ステータスバーを消す（Shizuku）",
+                "曲がある間は左側ステータスバーを消す（Shizuku）",
                 Prefs.hideLeftStatusWhilePlaying(this), c -> {
                     Prefs.setHideLeftStatusWhilePlaying(this, c);
                     IslandController.refreshAll();
-                    toast(c ? "再生中は左側ステータスバーを消します"
+                    toast(c ? "曲がある間は左側ステータスバーを消します"
                             : "左側ステータスバーを消しません");
                 });
         TextView islandArtDiagView = tv("ジャケット取得診断: "
@@ -5189,14 +5179,6 @@ public class MainActivity extends Activity {
     private void showState(PlaybackState s) {
         boolean wasPlaying = playing;
         playing = s != null && s.getState() == PlaybackState.STATE_PLAYING;
-        if (playing) {
-            islandPauseGraceUntilMs = 0L;
-            handler.removeCallbacks(islandGraceHideRunnable);
-        } else if (wasPlaying) {
-            islandPauseGraceUntilMs = SystemClock.uptimeMillis() + 2500L;
-            handler.removeCallbacks(islandGraceHideRunnable);
-            handler.postDelayed(islandGraceHideRunnable, 2600L);
-        }
         playBtn.setPlaying(playing);
         if (island != null) island.setPlaying(playing);
         if (wasPlaying != playing && resumed && !currentTitle.isEmpty()) {

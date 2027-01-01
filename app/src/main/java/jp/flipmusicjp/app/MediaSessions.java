@@ -61,6 +61,24 @@ final class MediaSessions {
         }
     }
 
+    /** 曲を持つセッションが生きているか（一時停止中もtrue）。
+     *  セッションなし・曲なし・停止状態ではfalse。 */
+    static boolean hasTrackSession(MediaController mc) {
+        if (mc == null) return false;
+        String t = titleOf(mc);
+        if (t == null || t.isEmpty()) return false;
+        try {
+            PlaybackState s = mc.getPlaybackState();
+            if (s != null && (s.getState() == PlaybackState.STATE_NONE
+                    || s.getState() == PlaybackState.STATE_STOPPED)) {
+                return false;
+            }
+        } catch (Exception e) {
+            return false;
+        }
+        return true;
+    }
+
     static boolean isAnythingPlaying(Context c) {
         return isPlaying(pick(c));
     }
