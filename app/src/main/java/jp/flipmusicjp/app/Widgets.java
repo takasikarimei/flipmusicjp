@@ -1127,21 +1127,27 @@ final class LiquidTextButton extends Button {
             // 未選択は暗いベールを重ねて白文字を読めるようにする
             Paint veil = new Paint(Paint.ANTI_ALIAS_FLAG);
             veil.setStyle(Paint.Style.FILL);
+            // 選択中は不透明アクセント＋白リングで一目で分かるようにし、
+            // 未選択は暗いベール＋細い輪郭に落として差をはっきりさせる
             veil.setColor(selectedChip
-                    ? Appearance.withAlpha(accent, 0xE6)
-                    : (pressedVisual ? 0x66000000 : 0x4D000000));
+                    ? Appearance.withAlpha(accent, 0xFF)
+                    : (pressedVisual ? 0x80000000 : 0x66000000));
             RectF inner = new RectF(b);
             inner.inset(1f * dp, 1f * dp);
             canvas.drawPath(Glass.shapePath(inner, radius), veil);
+            Paint p = new Paint(Paint.ANTI_ALIAS_FLAG);
+            p.setStyle(Paint.Style.STROKE);
+            RectF rim = new RectF(b);
             if (selectedChip) {
-                Paint p = new Paint(Paint.ANTI_ALIAS_FLAG);
-                p.setStyle(Paint.Style.STROKE);
-                p.setStrokeWidth(Math.max(1f, 1.4f * dp));
-                p.setColor(Appearance.withAlpha(accent, 0xD9));
-                RectF rim = new RectF(b);
+                p.setStrokeWidth(Math.max(1f, 2.5f * dp));
+                p.setColor(0xFFFFFFFF);
+                rim.inset(1.6f * dp, 1.6f * dp);
+            } else {
+                p.setStrokeWidth(Math.max(1f, 1f * dp));
+                p.setColor(0x33FFFFFF);
                 rim.inset(1f * dp, 1f * dp);
-                canvas.drawPath(Glass.shapePath(rim, radius), p);
             }
+            canvas.drawPath(Glass.shapePath(rim, radius), p);
         } else if (w > 0 && h > 0) {
             Paint p = new Paint(Paint.ANTI_ALIAS_FLAG);
             p.setStyle(Paint.Style.FILL);
@@ -1149,6 +1155,16 @@ final class LiquidTextButton extends Button {
                     : (pressedVisual ? 0x40FFFFFF : 0x26FFFFFF));
             RectF b = new RectF(0, 0, w, h);
             canvas.drawPath(Glass.shapePath(b, h / 2f), p);
+            if (selectedChip) {
+                float dp = getResources().getDisplayMetrics().density;
+                p.setStyle(Paint.Style.STROKE);
+                p.setStrokeWidth(Math.max(1f, 2.5f * dp));
+                p.setColor(0xFFFFFFFF);
+                RectF rim = new RectF(b);
+                rim.inset(1.6f * dp, 1.6f * dp);
+                canvas.drawPath(Glass.shapePath(rim, h / 2f), p);
+                p.setStyle(Paint.Style.FILL);
+            }
         }
         super.onDraw(canvas);
     }

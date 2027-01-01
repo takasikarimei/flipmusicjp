@@ -1899,17 +1899,23 @@ public class MainActivity extends Activity {
             }
             final int idx = i;
             LiquidTextButton chip = new LiquidTextButton(this);
-            chip.setText(labels[i]);
-            chip.setTextSize(13);
+            boolean sel = i == selected;
+            chip.setText(sel ? "✓ " + labels[i] : labels[i]);
+            chip.setTextSize(sel ? 13.5f : 13f);
+            if (sel) {
+                chip.setTypeface(android.graphics.Typeface.DEFAULT_BOLD);
+            }
             chip.setAllCaps(false);
             chip.setMinHeight(0); chip.setMinimumHeight(0);
             chip.setMinWidth(0); chip.setMinimumWidth(0);
             chip.setPadding(dp(2), dp(8), dp(2), dp(8));
             chip.setSingleLine(true);
             int accent = Appearance.accent(this);
-            chip.setTextColor(i == selected
-                    ? Appearance.onColor(accent) : 0xE6FFFFFF);
-            styleLiquid(chip, i == selected);
+            chip.setTextColor(sel
+                    ? Appearance.onColor(accent) : 0xB3FFFFFF);
+            chip.setContentDescription(labels[i]
+                    + (sel ? "（選択中）" : ""));
+            styleLiquid(chip, sel);
             chip.setOnClickListener(v -> onPick.run(idx));
             LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(0, dp(42), 1f);
             lp.setMargins(dp(3), dp(3), dp(3), dp(3));
