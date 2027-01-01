@@ -2,7 +2,10 @@ package jp.flipmusicjp.app;
 
 import android.content.Context;
 import android.graphics.Canvas;
+import android.graphics.LinearGradient;
 import android.graphics.Paint;
+import android.graphics.RadialGradient;
+import android.graphics.Shader;
 import android.graphics.RectF;
 import android.view.MotionEvent;
 import android.view.View;
@@ -10,8 +13,10 @@ import android.view.View;
 import java.util.Random;
 
 /**
- * 進行バー。スタイル0=ウェーブ（縦棒の波形シルエット＋光るつまみ）、
- * スタイル1=シンプル（太い丸バー＋光るつまみ）。
+ * 進行バー。スタイル0=ウェーブ（縦棒の波形シルエット＋つまみ）、
+ * スタイル1=シンプル（太い丸バー＋つまみ）。
+ * リキッド時は溝だけ薄いガラスにし、波形は不透明なインクのまま、
+ * つまみはグロー無しのガラス球にする。
  * 棒の高さは曲名＋アーティストのハッシュを種にした疑似乱数を
  * 近傍平均でならしたもので、曲ごとに形が変わりつつ安定する。
  */
@@ -35,6 +40,7 @@ final class WaveProgressView extends View {
     private int accent = 0xFF8B9DFF;
     private int style = STYLE_WAVE;
     private boolean dragging = false;
+    private boolean liquid = false;
     private long seed = 1L;
     private float[] heights = null;
     private int heightsForBars = -1;
@@ -55,6 +61,11 @@ final class WaveProgressView extends View {
 
     void setStyle(int s) {
         if (style != s) { style = s; invalidate(); }
+    }
+
+    /** リキッド素材（ガラスの溝＋ガラス球つまみ、グロー除去）。 */
+    void setLiquid(boolean liquid) {
+        if (this.liquid != liquid) { this.liquid = liquid; invalidate(); }
     }
 
     /** 曲ごとに波形を変えるための種（曲名＋アーティスト）。 */
@@ -91,9 +102,10 @@ final class WaveProgressView extends View {
         float cy = h / 2f;
         float thumbX = padX + trackW * fraction;
 
+        if (liquid) drawGlassGroove(canvas, padX, trackW, cy);
         if (style == STYLE_SIMPLE) {
             float barH = dp(6);
-            paint.setColor(0x40FFFFFF);
+            paint.setColor(liquid ? 0x26FFFFFF : 0x40FFFFFF);
             rect.set(padX, cy - barH / 2, padX + trackW, cy + barH / 2);
             canvas.drawRoundRect(rect, barH / 2, barH / 2, paint);
             paint.setColor(accent);
@@ -125,7 +137,54 @@ final class WaveProgressView extends View {
         }
     }
 
+    /** 薄いガラスの溝（上辺ハイライト＋下辺の暗いリム）。 */
+    private void drawGlassGroove(Canvas canvas, float padX, float trackW, float cy) {
+        float grooveH = dp(style == STYLE_SIMPLE ? 12 : 16);
+        rect.set(padX - dp(4), cy - grooveH / 2,
+                padX + trackW + dp(4), cy + grooveH / 2);
+        paint.setStyle(Paint.Style.FILL);
+        paint.setShader(new LinearGradient(0, rect.top, 0, rect.bottom,
+                new int[]{0x2EFFFFFF, 0x14FFFFFF, 0x0D000000, 0x26000000},
+                new float[]{0f, 0.35f, 0.8f, 1f}, Shader.TileMode.CLAMP));
+        canvas.drawRoundRect(rect, grooveH / 2, grooveH / 2, paint);
+        paint.setShader(null);
+        paint.setStyle(Paint.Style.STROKE);
+        paint.setStrokeWidth(Math.max(1f, dp(1)));
+        paint.setShader(new LinearGradient(rect.left, rect.top,
+                rect.right, rect.bottom,
+                new int[]{0x66FFFFFF, 0x1AFFFFFF, 0x40000000},
+                new float[]{0f, 0.6f, 1f}, Shader.TileMode.CLAMP));
+        canvas.drawRoundRect(rect, grooveH / 2, grooveH / 2, paint);
+        paint.setShader(null);
+        paint.setStyle(Paint.Style.FILL);
+    }
+
     private void drawThumb(Canvas canvas, float x, float cy) {
+        if (liquid) {
+            // ガラス球つまみ（グローは付けない。接触影＋左上ハイライト＋リム）
+            float r = dp(dragging ? 10.5f : 8.5f);
+            paint.setStyle(Paint.Style.FILL);
+            paint.setColor(0x59000000);
+            canvas.drawCircle(x, cy + dp(1.6f), r * 0.92f, paint);
+            paint.setShader(new RadialGradient(
+                    x - r * 0.35f, cy - r * 0.42f, r * 1.3f,
+                    new int[]{0xF2FFFFFF, 0xB3FFFFFF, 0x59FFFFFF},
+                    new float[]{0f, 0.55f, 1f}, Shader.TileMode.CLAMP));
+            canvas.drawCircle(x, cy, r, paint);
+            paint.setShader(null);
+            // 中心のアクセント核（位置が一目で分かるように）
+            paint.setColor(accent);
+            canvas.drawCircle(x, cy, r * 0.34f, paint);
+            paint.setStyle(Paint.Style.STROKE);
+            paint.setStrokeWidth(Math.max(1f, dp(1)));
+            paint.setShader(new LinearGradient(x - r, cy - r, x + r, cy + r,
+                    new int[]{0xE6FFFFFF, 0x33FFFFFF, 0x66000000},
+                    new float[]{0f, 0.6f, 1f}, Shader.TileMode.CLAMP));
+            canvas.drawCircle(x, cy, r - dp(0.5f), paint);
+            paint.setShader(null);
+            paint.setStyle(Paint.Style.FILL);
+            return;
+        }
         float glowR = dp(dragging ? 17 : 13);
         float coreR = dp(dragging ? 9 : 7);
         paint.setColor(Appearance.withAlpha(accent, 100));

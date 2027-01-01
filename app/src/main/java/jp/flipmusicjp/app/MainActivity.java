@@ -813,20 +813,20 @@ public class MainActivity extends Activity {
         if (visualizer != null) visualizer.setAccent(accent);
         if (progress != null) progress.setAccent(accent);
         int shape = Prefs.btnShape(this);
-        boolean glass = Prefs.btnStyle(this) == 1;
+        int glassStyle = Prefs.btnStyle(this);
         if (shuffleBtn != null) {
-            shuffleBtn.setStyle(accent, shape, false, glass, glassBackdrop);
-            prevBtn.setStyle(accent, shape, false, glass, glassBackdrop);
-            playBtn.setStyle(accent, shape, true, glass, glassBackdrop);
-            nextBtn.setStyle(accent, shape, false, glass, glassBackdrop);
-            plusBtn.setStyle(accent, shape, false, glass, glassBackdrop);
+            shuffleBtn.setStyle(accent, shape, false, glassStyle, glassBackdrop);
+            prevBtn.setStyle(accent, shape, false, glassStyle, glassBackdrop);
+            playBtn.setStyle(accent, shape, true, glassStyle, glassBackdrop);
+            nextBtn.setStyle(accent, shape, false, glassStyle, glassBackdrop);
+            plusBtn.setStyle(accent, shape, false, glassStyle, glassBackdrop);
         }
         if (actionBtn != null) {
             actionBtn.setTextColor(Appearance.onColor(accent));
             actionBtn.setBackground(Appearance.rounded(accent, dp(999)));
         }
         if (volumeOverlay != null) {
-            volumeOverlay.setStyle(accent, glass, glassBackdrop);
+            volumeOverlay.setStyle(accent, glassStyle, glassBackdrop);
         }
     }
 
@@ -930,9 +930,11 @@ public class MainActivity extends Activity {
         progress.setStyle(Prefs.progressStyle(this) == 1
                 ? WaveProgressView.STYLE_SIMPLE : WaveProgressView.STYLE_WAVE);
 
-        // ボタン（標準／ガラス）
+        // ボタン（標準／ガラス／リキッド）
         int shape = Prefs.btnShape(this);
-        boolean glass = Prefs.btnStyle(this) == 1;
+        int glassStyle = Prefs.btnStyle(this);
+        progress.setLiquid(glassStyle == Glass.MODE_LIQUID);
+        applyTitleWell(glassStyle == Glass.MODE_LIQUID);
         updateGlassBackdrop(theme);
         float[] btnH = {62f, 78f, 94f};
         int th = dp(btnH[Math.max(0, Math.min(2, Prefs.btnSize(this)))]);
@@ -944,10 +946,10 @@ public class MainActivity extends Activity {
         transportRow.setLayoutParams(tLp);
 
         float pillRadius = shape == 0 ? -1 : dp(14);
-        volDownBtn.setGlassStyle(glass, glassBackdrop, pillRadius);
-        volUpBtn.setGlassStyle(glass, glassBackdrop, pillRadius);
+        volDownBtn.setGlassStyle(glassStyle, glassBackdrop, pillRadius);
+        volUpBtn.setGlassStyle(glassStyle, glassBackdrop, pillRadius);
         gearBtn.setTextColor(0xE6FFFFFF);
-        gearBtn.setGlassStyle(glass, glassBackdrop, -1);
+        gearBtn.setGlassStyle(glassStyle, glassBackdrop, -1);
         // アクセントは1本の補間で全UIに反映する（曲切替で色が滑らかに移る）
         animateAccentTo(accent);
 
@@ -1002,6 +1004,7 @@ public class MainActivity extends Activity {
         glassBackdrop.gradBottom = theme.bgBottom;
         if (currentArt == null) {
             glassBackdrop.blurredArt = null;
+            glassBackdrop.artLuminance = 0.2f;
             glassArtSource = null;
             return;
         }
@@ -1014,10 +1017,55 @@ public class MainActivity extends Activity {
             Bitmap tiny = Bitmap.createScaledBitmap(currentArt, sw, sh, true);
             glassBackdrop.blurredArt = Bitmap.createScaledBitmap(
                     tiny, 120, Math.max(1, Math.round(120f * sh / sw)), true);
+            // リキッドのティント反転用に平均輝度を1回だけ測る
+            double lumSum = 0;
+            int lumCount = 0;
+            for (int y = 0; y < tiny.getHeight(); y++) {
+                for (int x = 0; x < tiny.getWidth(); x++) {
+                    int px = tiny.getPixel(x, y);
+                    lumSum += (0.299 * Color.red(px) + 0.587 * Color.green(px)
+                            + 0.114 * Color.blue(px)) / 255.0;
+                    lumCount++;
+                }
+            }
+            glassBackdrop.artLuminance = lumCount > 0
+                    ? (float) (lumSum / lumCount) : 0.2f;
             glassArtSource = currentArt;
         } catch (Exception e) {
             glassBackdrop.blurredArt = null;
+            glassBackdrop.artLuminance = 0.2f;
             glassArtSource = null;
+        }
+    }
+
+    /**
+     * リキッド時のタイトル／アーティスト帯。屈折ガラスにはせず、
+     * 文字直下に局所的な暗いウェル（角丸の薄い暗幕＋上辺ハイライト）を
+     * 敷いて可読性を確保する。ガラスは触れるものに限る。
+     */
+    private void applyTitleWell(boolean liquid) {
+        if (title == null || artist == null) return;
+        if (liquid) {
+            GradientDrawable well = new GradientDrawable(
+                    GradientDrawable.Orientation.TOP_BOTTOM,
+                    new int[]{0x40000000, 0x59000000});
+            well.setCornerRadius(dp(18));
+            well.setStroke(Math.max(1, dp(1)), 0x2EFFFFFF);
+            title.setBackground(well);
+            title.setPadding(dp(14), dp(6), dp(14), dp(0));
+            GradientDrawable well2 = new GradientDrawable(
+                    GradientDrawable.Orientation.TOP_BOTTOM,
+                    new int[]{0x59000000, 0x40000000});
+            well2.setCornerRadii(new float[]{0, 0, 0, 0,
+                    dp(18), dp(18), dp(18), dp(18)});
+            well2.setStroke(Math.max(1, dp(1)), 0x1FFFFFFF);
+            artist.setBackground(well2);
+            artist.setPadding(dp(14), dp(0), dp(14), dp(7));
+        } else {
+            title.setBackground(null);
+            title.setPadding(0, 0, 0, 0);
+            artist.setBackground(null);
+            artist.setPadding(0, 0, 0, 0);
         }
     }
 
@@ -1379,12 +1427,14 @@ public class MainActivity extends Activity {
 
         LinearLayout panel = new LinearLayout(this);
         panel.setOrientation(LinearLayout.VERTICAL);
-        GradientDrawable panelBg = new GradientDrawable();
+        // 設定シートは不透明度を上げたガラス（上辺ハイライトのみ効かせる）
+        GradientDrawable panelBg = new GradientDrawable(
+                GradientDrawable.Orientation.TOP_BOTTOM,
+                new int[]{0xF71E1E28, 0xF70E0E14});
         panelBg.setShape(GradientDrawable.RECTANGLE);
-        panelBg.setColor(0xF214141C);
         float pr = dp(28);
         panelBg.setCornerRadii(new float[]{pr, pr, pr, pr, 0, 0, 0, 0});
-        panelBg.setStroke(Math.max(1, dp(1)), 0x2EFFFFFF);
+        panelBg.setStroke(Math.max(1, dp(1)), 0x59FFFFFF);
         panel.setBackground(panelBg);
         FrameLayout.LayoutParams pLp = new FrameLayout.LayoutParams(
                 FrameLayout.LayoutParams.MATCH_PARENT, FrameLayout.LayoutParams.WRAP_CONTENT,
@@ -1490,8 +1540,9 @@ public class MainActivity extends Activity {
                 chip.setBackground(Appearance.rounded(accent, dp(999)));
             } else {
                 chip.setTextColor(0xE6FFFFFF);
+                // チップはシートより不透明でリムを鋭く（素材の階層）
                 chip.setBackground(Appearance.roundedStroke(
-                        0x1AFFFFFF, dp(999), Math.max(1, dp(1)), 0x2EFFFFFF));
+                        0x2EFFFFFF, dp(999), Math.max(1, dp(1)), 0x59FFFFFF));
             }
             chip.setOnClickListener(v -> onPick.run(idx));
             LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(0, dp(42), 1f);
@@ -1523,7 +1574,7 @@ public class MainActivity extends Activity {
         sw.setThumbTintList(ColorStateList.valueOf(Color.WHITE));
         sw.setTrackTintList(new ColorStateList(
                 new int[][]{{android.R.attr.state_checked}, {}},
-                new int[]{accent, 0x55FFFFFF}));
+                new int[]{accent, 0x40FFFFFF}));
         sw.setOnCheckedChangeListener((v, c) -> onChange.run(c));
         row.addView(sw);
         row.setOnClickListener(v -> sw.setChecked(!sw.isChecked()));
@@ -1712,11 +1763,18 @@ public class MainActivity extends Activity {
 
         // ボタン
         sheetContent.addView(sectionLabel("ボタンスタイル"));
-        addChips(sheetContent, new String[]{"標準", "ガラス"}, Prefs.btnStyle(this), idx -> {
+        addChips(sheetContent, new String[]{"標準", "ガラス", "リキッド"},
+                Prefs.btnStyle(this), idx -> {
             Prefs.setBtnStyle(this, idx);
             applyAppearance();
             rebuildSettingsKeepingScroll();
         });
+        TextView btnStyleNote = tv("リキッドは液体ガラス風の質感です。中心はほぼ等倍で、"
+                + "縁だけが強く屈折し、下地の明るさでガラスの色が反転します。"
+                + "進行バー・音量オーバーレイ・設定シートも同じ素材にそろいます。",
+                11, 0x80FFFFFF, false);
+        btnStyleNote.setGravity(Gravity.LEFT);
+        sheetContent.addView(btnStyleNote);
         sheetContent.addView(sectionLabel("ボタンの形"));
         addChips(sheetContent, new String[]{"丸", "角丸四角"}, Prefs.btnShape(this), idx -> {
             Prefs.setBtnShape(this, idx);
@@ -2307,9 +2365,8 @@ public class MainActivity extends Activity {
         try { muted = audio.isStreamMute(AudioManager.STREAM_MUSIC); }
         catch (Exception ignored) {}
         float f = muted || max <= 0 ? 0f : (float) cur / (float) max;
-        boolean glass = Prefs.btnStyle(this) == 1;
         volumeOverlay.setStyle(displayedAccent != 0 ? displayedAccent
-                : targetAccent(), glass, glassBackdrop);
+                : targetAccent(), Prefs.btnStyle(this), glassBackdrop);
         volumeOverlay.setFraction(f);
         // コンパクトモードでは小さく（右端・中央寄せのまま）
         FrameLayout.LayoutParams lp =
