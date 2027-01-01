@@ -312,15 +312,39 @@ public class AutoShowService extends Service implements SensorEventListener {
     private void launchMain() { launchMain(false); }
 
     private void launchMain(boolean aodWake) {
+        lastLaunchAt = System.currentTimeMillis();
+        // 閉じているときはカバー側ディスプレイへの起動を試みる。
+        // Shizuku許可済みならシェル権限の am start --display を優先する
+        // （Good Lockのカバーランチャー登録なしでも出せる場合がある。
+        //  One UIの制限で効かない場合は通常起動へフォールバック）
+        Integer coverDisplayId = findCoverDisplayId();
+        int targetId = coverDisplayId != null ? coverDisplayId
+                : Prefs.coverDisplayId(this);
+        if (coverDisplayId != null) {
+            Prefs.setCoverDisplayId(this, coverDisplayId);
+        }
+        float angle = hingeAngle;
+        boolean folded = Float.isNaN(angle) || angle <= FOLDED_MAX_ANGLE;
+        if (folded && targetId > 0 && ShizukuHelper.isGranted(this)) {
+            ShizukuHelper.launchOnCoverDisplayFast(this, targetId, aodWake,
+                    result -> {
+                        if (!"ok".equals(result)) {
+                            handler.post(() -> launchMainDirect(aodWake));
+                        }
+                    });
+            return;
+        }
+        launchMainDirect(aodWake);
+    }
+
+    private void launchMainDirect(boolean aodWake) {
         Intent i = new Intent(this, MainActivity.class);
         i.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK
                 | Intent.FLAG_ACTIVITY_CLEAR_TOP
                 | Intent.FLAG_ACTIVITY_SINGLE_TOP);
         i.putExtra(MainActivity.EXTRA_AUTO_SHOW, true);
         if (aodWake) i.putExtra(MainActivity.EXTRA_AOD_WAKE, true);
-        lastLaunchAt = System.currentTimeMillis();
 
-        // 閉じているときはカバー側ディスプレイへの起動を試みる
         Integer coverDisplayId = findCoverDisplayId();
         if (coverDisplayId != null) {
             try {

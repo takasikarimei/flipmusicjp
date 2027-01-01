@@ -582,6 +582,27 @@ final class ShizukuHelper {
     }
 
     /**
+     * 自動表示用: displayIdが分かっているときの軽量なカバー画面起動。
+     * dumpsysは叩かず、am start --display だけをシェル権限で送る。
+     * Good Lockのカバーランチャー登録なしでも、閉じた状態で
+     * カバー画面へ出せる場合がある（One UIの制限で効かない場合もある）。
+     * 結果は cb に "ok" / "ng" で返す。
+     */
+    static void launchOnCoverDisplayFast(Context c, int displayId,
+                                         boolean aodWake, Callback cb) {
+        if (!isGranted(c) || displayId <= 0) {
+            cb.onResult("ng");
+            return;
+        }
+        String cmd = "am start --display " + displayId
+                + " -n jp.flipmusicjp.app/.MainActivity"
+                + " --ez auto_show true"
+                + (aodWake ? " --ez aod_wake true" : "");
+        exec(c, cmd, result -> cb.onResult(
+                result.contains("[exit 0]") ? "ok" : "ng"));
+    }
+
+    /**
      * セットアップに必要な権限をシェル権限でまとめて付与する。
      * マイク（実音声ビジュアライザー用）／通知アクセス／他アプリ上表示／
      * バッテリー最適化除外／

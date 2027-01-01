@@ -2,14 +2,14 @@
 set -euo pipefail
 ROOT="$(cd "$(dirname "$0")" && pwd)"
 ANDROID_JAR="${ANDROID_JAR:-$HOME/workspace/framejp/tools/android-35/android.jar}"
-SRC="$ROOT/app/src/main"; BUILD="$ROOT/build"; OUT="${OUT:-$ROOT/dist/FlipMusicJP-v5.2.16.apk}"
+SRC="$ROOT/app/src/main"; BUILD="$ROOT/build"; OUT="${OUT:-$ROOT/dist/FlipMusicJP-v5.2.17.apk}"
 KEYSTORE="${KEYSTORE:-$ROOT/flipmusicjp-release.keystore}"; KEY_ALIAS="${KEY_ALIAS:-flipmusicjp}"
 export JAVA_HOME="${JAVA_HOME:-$HOME/workspace/tools/jdk-17.0.21.1+2}"
 export PATH="$JAVA_HOME/bin:$HOME/workspace/tools/android-15:$PATH"
 : "${KEYSTORE_PASS:?KEYSTORE_PASS required}"
 rm -rf "$BUILD"; mkdir -p "$BUILD/classes" "$BUILD/dex" "$(dirname "$OUT")"
 aapt2 compile --dir "$SRC/res" -o "$BUILD/res.zip"
-aapt2 link -o "$BUILD/base.apk" -I "$ANDROID_JAR" --manifest "$SRC/AndroidManifest.xml" --version-code 68 --version-name 5.2.16 "$BUILD/res.zip" --java "$BUILD/gen"
+aapt2 link -o "$BUILD/base.apk" -I "$ANDROID_JAR" --manifest "$SRC/AndroidManifest.xml" --version-code 69 --version-name 5.2.17 "$BUILD/res.zip" --java "$BUILD/gen"
 # Shizuku連携用AIDL（IShellService）を生成
 mkdir -p "$BUILD/aidl-gen"
 for aidl_file in $(find "$SRC/aidl" -name '*.aidl'); do

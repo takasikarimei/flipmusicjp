@@ -28,6 +28,11 @@
         <package android:name="com.google.android.apps.youtube.music"/>
         <package android:name="com.amazon.mp3"/>
         <package android:name="com.google.android.youtube"/>
+        <!-- Spotifyプレイリストのディープリンク再生用 -->
+        <intent>
+            <action android:name="android.intent.action.VIEW"/>
+            <data android:scheme="spotify"/>
+        </intent>
     </queries>
     <application android:label="FlipMusic JP" android:icon="@mipmap/ic_launcher"
         android:roundIcon="@mipmap/ic_launcher_round"
@@ -40,6 +45,17 @@
             <intent-filter>
                 <action android:name="android.intent.action.MAIN"/>
                 <category android:name="android.intent.category.LAUNCHER"/>
+            </intent-filter>
+        </activity>
+        <!-- Spotify Web API連携（任意）の認可リダイレクト受信 -->
+        <activity android:name=".SpotifyCallbackActivity" android:exported="true"
+            android:launchMode="singleTop" android:excludeFromRecents="true">
+            <intent-filter>
+                <action android:name="android.intent.action.VIEW"/>
+                <category android:name="android.intent.category.DEFAULT"/>
+                <category android:name="android.intent.category.BROWSABLE"/>
+                <data android:scheme="flipmusicjp"
+                    android:host="spotify-callback"/>
             </intent-filter>
         </activity>
         <service android:name=".MediaListener" android:exported="true"
