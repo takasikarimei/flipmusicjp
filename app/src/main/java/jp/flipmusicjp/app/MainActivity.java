@@ -1960,10 +1960,10 @@ public class MainActivity extends Activity {
             bgView.setImageBitmap(blurred(currentArt));
             // ぼかし背景は彩度を落として暗くし、文字とボタンを立たせる
             ColorMatrix cm = new ColorMatrix();
-            cm.setSaturation(0.82f);
+            cm.setSaturation(0.92f);
             ColorMatrix dim = new ColorMatrix(new float[]{
-                    0.82f, 0, 0, 0, 0, 0, 0.82f, 0, 0, 0,
-                    0, 0, 0.82f, 0, 0, 0, 0, 0, 1, 0});
+                    0.93f, 0, 0, 0, 0, 0, 0.93f, 0, 0, 0,
+                    0, 0, 0.93f, 0, 0, 0, 0, 0, 1, 0});
             cm.postConcat(dim);
             bgView.setColorFilter(new ColorMatrixColorFilter(cm));
             dimView.setBackground(scrim(accent));
@@ -2274,8 +2274,8 @@ public class MainActivity extends Activity {
             float rad = dp(compactTop ? 12 : 18);
             GradientDrawable well = new GradientDrawable(
                     GradientDrawable.Orientation.TOP_BOTTOM,
-                    new int[]{compactTop ? 0x40000000 : 0x59000000,
-                            compactTop ? 0x59000000 : 0x73000000});
+                    new int[]{compactTop ? 0x33000000 : 0x47000000,
+                            compactTop ? 0x47000000 : 0x59000000});
             well.setCornerRadius(rad);
             well.setStroke(Math.max(1, dp(1)), 0x2EFFFFFF);
             title.setBackground(well);
@@ -2283,8 +2283,8 @@ public class MainActivity extends Activity {
                     dp(compactTop ? 3 : 6), dp(compactTop ? 10 : 14), dp(0));
             GradientDrawable well2 = new GradientDrawable(
                     GradientDrawable.Orientation.TOP_BOTTOM,
-                    new int[]{compactTop ? 0x59000000 : 0x73000000,
-                            compactTop ? 0x40000000 : 0x59000000});
+                    new int[]{compactTop ? 0x47000000 : 0x59000000,
+                            compactTop ? 0x33000000 : 0x47000000});
             well2.setCornerRadii(new float[]{0, 0, 0, 0,
                     rad, rad, rad, rad});
             well2.setStroke(Math.max(1, dp(1)), 0x1FFFFFFF);
@@ -2304,16 +2304,16 @@ public class MainActivity extends Activity {
         boolean cover = coverMode && !compactMode;
         int tinted = Appearance.withAlpha(
                 Appearance.mix(Color.BLACK, accent, 0.16f),
-                cover ? 0xB3 : 0xD9);
+                cover ? 0x8C : 0xA6);
         // カバー画面はジャケットをなるべく見せるためスクリムを薄くする
         // （タイトル帯と操作部が読める最低限だけ残す）
-        int topScrim = cover ? 0x4D000000 : 0x40000000;
+        int topScrim = cover ? 0x33000000 : 0x2E000000;
         GradientDrawable g = new GradientDrawable(
                 GradientDrawable.Orientation.TOP_BOTTOM,
-                cover ? new int[]{topScrim, 0x0D000000, 0x14000000,
-                        0x59000000, 0x99000000, tinted}
-                      : new int[]{topScrim, 0x1F000000, 0x26000000,
-                        0x73000000, 0xB8000000, tinted});
+                cover ? new int[]{topScrim, 0x08000000, 0x0D000000,
+                        0x40000000, 0x73000000, tinted}
+                      : new int[]{topScrim, 0x14000000, 0x1A000000,
+                        0x59000000, 0x8C000000, tinted});
         g.setGradientType(GradientDrawable.LINEAR_GRADIENT);
         return g;
     }

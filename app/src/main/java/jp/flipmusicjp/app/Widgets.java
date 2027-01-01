@@ -189,12 +189,12 @@ final class Glass {
         // ティントは下地輝度で反転し、アクセント染めは薄く混ぜる
         if (bd != null && bd.blurredArt != null) {
             float lum0 = bd.artLuminance;
-            int tint = lum0 > 0.55f ? 0x30000000
-                    : lum0 > 0.38f ? 0x1C000000 : 0x12FFFFFF;
+            int tint = lum0 > 0.55f ? 0x1A000000
+                    : lum0 > 0.38f ? 0x10000000 : 0x08FFFFFF;
             if (tintAccent != 0) {
                 boolean wide = b.width() > b.height() * 2f;
                 tint = Appearance.withAlpha(tintAccent,
-                        wide ? 14 : (active ? 26 : 38));
+                        wide ? 10 : (active ? 18 : 26));
             }
             if (LiquidShader.draw(canvas, host, b, radius, bd, tint,
                     pressed, pressFx, pressFy, dp)) {
@@ -245,26 +245,26 @@ final class Glass {
         if (!drewArt) lum = 0.15f;
         // ティントは薄くして透明感を出す（濃いと滲んで見える）
         if (lum > 0.55f) {
-            p.setColor(pressed ? 0x33000000 : 0x47000000);
+            p.setColor(pressed ? 0x1F000000 : 0x2E000000);
             canvas.drawRect(b, p);
         } else if (lum > 0.38f) {
-            p.setColor(pressed ? 0x1F000000 : 0x33000000);
+            p.setColor(pressed ? 0x14000000 : 0x1F000000);
             canvas.drawRect(b, p);
         } else {
-            p.setColor(0x14FFFFFF);
+            p.setColor(0x0AFFFFFF);
             canvas.drawRect(b, p);
-            p.setColor(pressed ? 0x0F000000 : 0x1A000000);
+            p.setColor(pressed ? 0x0A000000 : 0x14000000);
             canvas.drawRect(b, p);
         }
         if (tintAccent != 0) {
             // 横長カプセル全面を染めると色が滲むため面積で弱める
             boolean widePlate = b.width() > b.height() * 2f;
-            int tintAlpha = widePlate ? 16 : (active ? 30 : 44);
+            int tintAlpha = widePlate ? 10 : (active ? 20 : 30);
             p.setColor(Appearance.withAlpha(tintAccent, tintAlpha));
             canvas.drawRect(b, p);
         }
         if (pressed) {
-            p.setColor(0x1FFFFFFF);
+            p.setColor(0x14FFFFFF);
             canvas.drawRect(b, p);
         }
 
@@ -276,8 +276,8 @@ final class Glass {
                 ? Appearance.withAlpha(tintAccent, 0x1F) : 0x0FFFFFFF;
         p.setShader(new LinearGradient(b.left + tx, b.top + ty,
                 b.left + b.width() * 0.75f + tx, b.top + b.height() * 0.75f + ty,
-                new int[]{0x66FFFFFF, 0x33FFFFFF, specMid, 0x00FFFFFF},
-                new float[]{0f, 0.10f, 0.22f, 0.38f},
+                new int[]{0x99FFFFFF, 0x40FFFFFF, specMid, 0x00FFFFFF},
+                new float[]{0f, 0.06f, 0.16f, 0.30f},
                 Shader.TileMode.CLAMP));
         canvas.drawRect(b, p);
         p.setShader(null);
@@ -289,7 +289,7 @@ final class Glass {
                 + (pressed ? 0 : ty);
         float hr = Math.max(b.width(), b.height()) * (pressed ? 0.34f : 0.38f);
         p.setShader(new RadialGradient(hx, hy, hr,
-                new int[]{pressed ? 0x4DFFFFFF : 0x2EFFFFFF, 0x00FFFFFF},
+                new int[]{pressed ? 0x40FFFFFF : 0x1FFFFFFF, 0x00FFFFFF},
                 new float[]{0f, 1f}, Shader.TileMode.CLAMP));
         canvas.drawRect(b, p);
         p.setShader(null);

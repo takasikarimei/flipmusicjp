@@ -64,20 +64,23 @@ final class LiquidShader {
             + "  col.r = content.eval(art + ca).r;\n"
             + "  col.g = content.eval(art).g;\n"
             + "  col.b = content.eval(art - ca).b;\n"
-            // ガラス越しの彩度を少し上げる
+            // 彩度は背景と揃える（ガラスだけ浮かせない）
             + "  half gray = dot(col, half3(0.299, 0.587, 0.114));\n"
-            + "  col = mix(half3(gray), col, 1.18);\n"
+            + "  col = mix(half3(gray), col, 1.04);\n"
+            + "  col *= half(0.90);\n"
             + "  col = mix(col, half3(uTint.rgb), half(uTint.a));\n"
             // 縁のベベルだけに方向性スペキュラ（反対側は内側シャドウ）
-            + "  float band = exp(-abs(d + 1.2) / 2.2);\n"
+            + "  float band = exp(-abs(d + 1.0) / 1.5);\n"
             + "  float facing = clamp(dot(n, normalize(uLight)), 0.0, 1.0);\n"
             + "  float away = clamp(dot(n, -normalize(uLight)), 0.0, 1.0);\n"
-            + "  col += half3(band * pow(facing, 2.0) * 0.75);\n"
-            + "  col *= half(1.0 - band * pow(away, 2.0) * 0.38);\n"
+            + "  col += half3(band * pow(facing, 2.0) * 1.05);\n"
+            + "  float rim = exp(-abs(d + 0.6) / 0.7);\n"
+            + "  col += half3(rim * (0.25 + 0.75 * facing) * 0.55);\n"
+            + "  col *= half(1.0 - band * pow(away, 2.0) * 0.30);\n"
             // 上面の弱い艶と押下時の明るさ
             + "  float sheen = clamp(0.5 - p.y / max(uHalf.y * 2.0, 1.0),"
             + " 0.0, 1.0);\n"
-            + "  col += half3(sheen * sheen * 0.055 + uPressed * 0.05);\n"
+            + "  col += half3(sheen * sheen * 0.02 + uPressed * 0.03);\n"
             + "  return half4(col, 1.0);\n"
             + "}\n";
 
