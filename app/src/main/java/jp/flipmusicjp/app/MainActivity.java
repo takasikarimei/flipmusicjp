@@ -974,15 +974,249 @@ public class MainActivity extends Activity {
         confirm.setOnClickListener(v -> {
             Prefs.setDeviceMode(this, modeSelection);
             compactMode = modeSelection == Prefs.MODE_FLIP4;
-            modeOverlay.setVisibility(View.GONE);
             applyAppearance();
             if (lastW > 0 && lastH > 0) applyWindowShape(lastW, lastH);
             resetAodIdleTimer();
+            // 新規インストールは続けて初回セットアップウィザードへ
+            if (!Prefs.wizardDone(this)) {
+                startWizard(0);
+            } else {
+                modeOverlay.setVisibility(View.GONE);
+            }
         });
         LinearLayout.LayoutParams bLp = new LinearLayout.LayoutParams(
                 LinearLayout.LayoutParams.MATCH_PARENT, small ? dp(38) : dp(50));
         bLp.setMargins(0, dp(6), 0, 0);
         panel.addView(confirm, bLp);
+    }
+
+
+    // ---------- 初回セットアップウィザード ----------
+    private int wizardStep = 0;
+
+    /** 新規インストール時に権限・初期設定を順番に案内する（全てスキップ可）。 */
+    private void startWizard(int step) {
+        wizardStep = step;
+        buildWizardStep();
+        modeOverlay.setVisibility(View.VISIBLE);
+        if (root != null) root.bringChildToFront(modeOverlay);
+    }
+
+    private void buildWizardStep() {
+        modeOverlay.removeAllViews();
+        int accent = Appearance.accent(this);
+        boolean small = lastH > 0 && lastH <= dp(360);
+        modeOverlay.setBackgroundColor(0xF2050508);
+        LinearLayout panel = new LinearLayout(this);
+        panel.setOrientation(LinearLayout.VERTICAL);
+        panel.setPadding(dp(18), small ? dp(8) : dp(20), dp(18), dp(14));
+        modeOverlay.addView(panel, new FrameLayout.LayoutParams(
+                FrameLayout.LayoutParams.MATCH_PARENT,
+                FrameLayout.LayoutParams.MATCH_PARENT));
+
+        String[] titles = {
+                "1. 通知アクセスを許可",
+                "2. 制限付き設定の許可（必要な場合）",
+                "3. Good Lock / MultiStar の設定",
+                "4. 自動表示と重ねて表示",
+                "5. ダイナミックアイランド風表示",
+                "6. Shizuku連携（任意）",
+                "7. ビジュアライザーの音の取り方",
+                "8. テーマを選ぶ",
+                "セットアップ完了",
+        };
+        String[] descs = {
+                "再生中の曲を読み取るために必要です。設定画面で FlipMusic JP をONにしてください。",
+                "通知アクセスがグレーアウトしている場合は、設定 → アプリ → FlipMusic JP → 右上メニュー →「制限付き設定を許可」を先に行ってください。",
+                "カバー画面で開くには Good Lock → MultiStar → I ♡ Galaxy Foldable → カバーランチャーウィジェットで FlipMusic JP を選んでください（One UI 9以前）。",
+                "閉じた状態でカバー画面を点けたら自動で表示できます。「他のアプリの上に表示」許可が必要です。",
+                "他アプリ使用中に上部へ黒いピルを表示できます。常時表示には重ねて表示の許可が必要です。",
+                "Shizukuが入っていれば、権限の一括付与やマイク不要の実音声ビジュアライザーが使えます。無くても全機能の基本は使えます。",
+                "既定はシミュレーションです。実音声に反応させたい場合は Shizuku（マイク不要）かマイク許可を選べます。あとから設定でも変えられます。",
+                "見た目のテーマを選んでください。ジャケット連動カラーも設定で変えられます。",
+                "おつかれさまでした。設定はあとからいつでも変更できます。初回セットアップは設定から再実行もできます。",
+        };
+        int total = titles.length;
+        TextView prog = tv("初回セットアップ  " + (wizardStep + 1) + " / " + total,
+                12, 0x99FFFFFF, false);
+        prog.setGravity(Gravity.LEFT);
+        panel.addView(prog);
+        TextView heading = tv(titles[wizardStep], small ? 16 : 20, Color.WHITE, true);
+        heading.setGravity(Gravity.LEFT);
+        LinearLayout.LayoutParams hLp = new LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.MATCH_PARENT,
+                LinearLayout.LayoutParams.WRAP_CONTENT);
+        hLp.setMargins(0, dp(6), 0, dp(6));
+        panel.addView(heading, hLp);
+        TextView desc = tv(descs[wizardStep], small ? 12 : 14, 0xD9FFFFFF, false);
+        desc.setGravity(Gravity.LEFT);
+        panel.addView(desc);
+
+        // 状態表示
+        String state = "";
+        if (wizardStep == 0) state = hasListenerPermission()
+                ? "現在の状態: 許可済み ✓" : "現在の状態: 未許可";
+        else if (wizardStep == 3) state = "自動表示: "
+                + (Prefs.autoShow(this) ? "ON" : "OFF")
+                + " / 重ねて表示: " + (canDrawOverlays() ? "許可済み ✓" : "未許可");
+        else if (wizardStep == 5) state = ShizukuHelper.isGranted(this)
+                ? "現在の状態: Shizuku許可済み ✓" : "現在の状態: 未許可（任意）";
+        if (!state.isEmpty()) {
+            TextView st = tv(state, 13, accent, true);
+            st.setGravity(Gravity.LEFT);
+            LinearLayout.LayoutParams stLp = new LinearLayout.LayoutParams(
+                    LinearLayout.LayoutParams.MATCH_PARENT,
+                    LinearLayout.LayoutParams.WRAP_CONTENT);
+            stLp.setMargins(0, dp(10), 0, 0);
+            panel.addView(st, stLp);
+        }
+
+        ScrollView scroll = new ScrollView(this);
+        LinearLayout options = new LinearLayout(this);
+        options.setOrientation(LinearLayout.VERTICAL);
+        scroll.addView(options);
+        panel.addView(scroll, new LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.MATCH_PARENT, 0, 1f));
+
+        // ステップごとのアクション/選択肢
+        if (wizardStep == 0) {
+            addWizardAction(options, "通知アクセス設定を開く", () -> {
+                try {
+                    startActivity(new Intent(
+                            Settings.ACTION_NOTIFICATION_LISTENER_SETTINGS));
+                } catch (Exception e) { toast("設定を開けませんでした"); }
+            });
+        } else if (wizardStep == 2) {
+            addWizardAction(options, "Good Lockを開く（入っている場合）", () -> {
+                try {
+                    Intent i = getPackageManager()
+                            .getLaunchIntentForPackage("com.samsung.android.goodlock");
+                    if (i != null) startActivity(i);
+                    else toast("Good Lockが見つかりません。Galaxy Storeから入れてください");
+                } catch (Exception e) { toast("開けませんでした"); }
+            });
+        } else if (wizardStep == 3) {
+            addWizardAction(options, "自動表示をONにする", () -> {
+                onAutoShowToggled(true);
+                buildWizardStep();
+            });
+            addWizardAction(options, "「他のアプリの上に表示」を許可する",
+                    this::openOverlaySettings);
+        } else if (wizardStep == 4) {
+            String[] names = {"オフ", "アプリ内のみ", "常時表示（許可が必要）"};
+            for (int i = 0; i < names.length; i++) {
+                final int idx = i;
+                addWizardChoice(options, names[i],
+                        Prefs.islandMode(this) == idx, () -> {
+                            Prefs.setIslandMode(this, idx);
+                            if (idx == 2 && !canDrawOverlays()) {
+                                openOverlaySettings();
+                            }
+                            applyAppearance();
+                            buildWizardStep();
+                        });
+            }
+        } else if (wizardStep == 5) {
+            addWizardAction(options, "Shizukuの許可を求める", () ->
+                    ShizukuHelper.requestPermission(this,
+                            msg -> runOnUiThread(this::buildWizardStep)));
+            addWizardAction(options, "必要な権限をまとめて付与（Shizuku）", () -> {
+                if (ShizukuHelper.isGranted(this)) {
+                    ShizukuHelper.grantSetupPermissions(this,
+                            msg -> runOnUiThread(() -> { toast(msg); buildWizardStep(); }));
+                } else {
+                    toast("先にShizukuの許可が必要です");
+                }
+            });
+        } else if (wizardStep == 6) {
+            String[] names = {"シミュレーション", "実音声（マイク）",
+                    "Shizuku（マイク不要）"};
+            for (int i = 0; i < names.length; i++) {
+                final int idx = i;
+                addWizardChoice(options, names[i],
+                        Prefs.vizSource(this) == idx, () -> {
+                            onVizSourceSelected(idx);
+                            buildWizardStep();
+                        });
+            }
+        } else if (wizardStep == 7) {
+            for (int i = 0; i < Appearance.THEMES.length; i++) {
+                final int idx = i;
+                addWizardChoice(options, Appearance.THEMES[i].name,
+                        Prefs.theme(this) == idx, () -> {
+                            Prefs.setTheme(this, idx);
+                            Prefs.setAccent(this, -1);
+                            applyAppearance();
+                            buildWizardStep();
+                        });
+            }
+        }
+
+        // 次へ / スキップ / 戻る
+        LinearLayout nav = new LinearLayout(this);
+        nav.setOrientation(LinearLayout.HORIZONTAL);
+        if (wizardStep > 0) {
+            LiquidTextButton back = new LiquidTextButton(this);
+            back.setText("戻る");
+            back.setTextSize(14); back.setAllCaps(false);
+            back.setTextColor(Color.WHITE);
+            back.setLiquidStyle(Prefs.btnStyle(this), glassBackdrop, accent, false);
+            back.setOnClickListener(v -> startWizard(wizardStep - 1));
+            nav.addView(back, new LinearLayout.LayoutParams(0, dp(48), 1f));
+        }
+        LiquidTextButton next = new LiquidTextButton(this);
+        boolean last = wizardStep >= total - 1;
+        next.setText(last ? "はじめる" : "次へ（スキップ可）");
+        next.setTextSize(15); next.setAllCaps(false);
+        next.setTextColor(Color.WHITE);
+        next.setLiquidStyle(Prefs.btnStyle(this), glassBackdrop, accent, true);
+        next.setOnClickListener(v -> {
+            if (last) {
+                Prefs.setWizardDone(this);
+                modeOverlay.setVisibility(View.GONE);
+                applyAppearance();
+                resetAodIdleTimer();
+            } else {
+                startWizard(wizardStep + 1);
+            }
+        });
+        LinearLayout.LayoutParams nLp = new LinearLayout.LayoutParams(0, dp(48), 2f);
+        nLp.setMargins(dp(8), 0, 0, 0);
+        nav.addView(next, nLp);
+        LinearLayout.LayoutParams navLp = new LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.MATCH_PARENT,
+                LinearLayout.LayoutParams.WRAP_CONTENT);
+        navLp.setMargins(0, dp(10), 0, 0);
+        panel.addView(nav, navLp);
+    }
+
+    private void addWizardAction(LinearLayout parent, String label, Runnable action) {
+        LiquidTextButton b = new LiquidTextButton(this);
+        b.setText(label);
+        b.setTextSize(14); b.setAllCaps(false);
+        b.setTextColor(Color.WHITE);
+        b.setLiquidStyle(Prefs.btnStyle(this), glassBackdrop,
+                Appearance.accent(this), true);
+        b.setOnClickListener(v -> action.run());
+        LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.MATCH_PARENT, dp(48));
+        lp.setMargins(0, dp(10), 0, 0);
+        parent.addView(b, lp);
+    }
+
+    private void addWizardChoice(LinearLayout parent, String label,
+                                 boolean selected, Runnable action) {
+        LiquidTextButton b = new LiquidTextButton(this);
+        b.setText((selected ? "✓ " : "") + label);
+        b.setTextSize(14); b.setAllCaps(false);
+        b.setTextColor(Color.WHITE);
+        b.setLiquidStyle(Prefs.btnStyle(this), glassBackdrop,
+                Appearance.accent(this), selected);
+        b.setOnClickListener(v -> action.run());
+        LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.MATCH_PARENT, dp(46));
+        lp.setMargins(0, dp(8), 0, 0);
+        parent.addView(b, lp);
     }
 
     // ---------- 見た目適用 ----------
@@ -2125,6 +2359,20 @@ public class MainActivity extends Activity {
                 11, 0xCCFFFFFF, false);
         modeNote.setGravity(Gravity.LEFT);
         sheetContent.addView(modeNote);
+        LiquidTextButton wizardBtn = new LiquidTextButton(this);
+        wizardBtn.setText("初回セットアップをもう一度やる");
+        wizardBtn.setTextSize(14);
+        wizardBtn.setAllCaps(false);
+        wizardBtn.setTextColor(Color.WHITE);
+        styleLiquid(wizardBtn, false);
+        wizardBtn.setOnClickListener(v -> {
+            toggleSheet();
+            startWizard(0);
+        });
+        LinearLayout.LayoutParams wLp = new LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.MATCH_PARENT, dp(44));
+        wLp.setMargins(0, dp(6), 0, 0);
+        sheetContent.addView(wizardBtn, wLp);
 
         // テーマ
         sheetContent.addView(sectionLabel("テーマ"));

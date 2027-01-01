@@ -42,6 +42,13 @@ final class Prefs {
         return sp(c).getBoolean("mode_selection_pending", false);
     }
 
+    static boolean wizardDone(Context c) {
+        return sp(c).getBoolean("wizard_done", false);
+    }
+    static void setWizardDone(Context c) {
+        sp(c).edit().putBoolean("wizard_done", true).apply();
+    }
+
     static void setModeSelectionPending(Context c) {
         sp(c).edit().putBoolean("mode_selection_pending", true).apply();
     }
