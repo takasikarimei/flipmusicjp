@@ -6,7 +6,9 @@ import android.appwidget.AppWidgetProvider;
 import android.content.ComponentName;
 import android.content.Context;
 import android.content.Intent;
+import android.graphics.Bitmap;
 import android.media.session.MediaController;
+import android.view.View;
 import android.widget.RemoteViews;
 
 /**
@@ -79,6 +81,20 @@ public class MusicWidgetProvider extends AppWidgetProvider {
             views.setTextViewText(R.id.widget_artist, artist != null ? artist : "");
         }
         views.setTextViewText(R.id.widget_play, playing ? "⏸" : "▶");
+        // ジャケットの縮小画像（大きすぎると反映に失敗するため128pxまで）
+        Bitmap art = MediaSessions.artOf(mc);
+        if (art != null) {
+            try {
+                int size = 128;
+                Bitmap thumb = Bitmap.createScaledBitmap(art, size, size, true);
+                views.setImageViewBitmap(R.id.widget_art, thumb);
+                views.setViewVisibility(R.id.widget_art, View.VISIBLE);
+            } catch (Exception e) {
+                views.setViewVisibility(R.id.widget_art, View.GONE);
+            }
+        } else {
+            views.setViewVisibility(R.id.widget_art, View.GONE);
+        }
 
         views.setOnClickPendingIntent(R.id.widget_prev,
                 broadcast(context, ACTION_PREV, 10));

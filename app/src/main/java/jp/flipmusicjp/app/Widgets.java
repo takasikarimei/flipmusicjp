@@ -1,5 +1,6 @@
 package jp.flipmusicjp.app;
 
+import android.animation.ValueAnimator;
 import android.content.Context;
 import android.graphics.Bitmap;
 import android.graphics.Canvas;
@@ -13,6 +14,7 @@ import android.graphics.RectF;
 import android.graphics.Shader;
 import android.util.TypedValue;
 import android.view.MotionEvent;
+import android.view.animation.DecelerateInterpolator;
 import android.view.View;
 
 /**
@@ -210,6 +212,15 @@ final class TransportButton extends View {
     private GlassBackdrop backdrop;
     private boolean pressedVisual = false;
     private float glowLevel = 0f; // ビジュアライザー連動のグロー強さ 0..1
+    private float morph = 0f; // 0=再生三角 1=一時停止バー（頂点補間）
+    private ValueAnimator morphAnim;
+    private boolean morphEnabled = true;
+
+    /** 常時オン風の減光中など、動きを止めたいときに使う。 */
+    void setMorphEnabled(boolean enabled) {
+        morphEnabled = enabled;
+        if (!enabled && morphAnim != null) morphAnim.cancel();
+    }
 
     /** 再生ボタン背後の淡いグロー（ビジュアライザーの全体レベル）。 */
     void setGlowLevel(float v) {
@@ -252,7 +263,22 @@ final class TransportButton extends View {
         if (this.playing != playing) {
             this.playing = playing;
             setContentDescription(playing ? "一時停止" : "再生");
-            invalidate();
+            float target = playing ? 1f : 0f;
+            if (morphAnim != null) morphAnim.cancel();
+            if (!morphEnabled) {
+                morph = target;
+                invalidate();
+                return;
+            }
+            // 途中から逆再生できるよう現在値から補間する
+            morphAnim = ValueAnimator.ofFloat(morph, target);
+            morphAnim.setDuration(180);
+            morphAnim.setInterpolator(new DecelerateInterpolator(1.6f));
+            morphAnim.addUpdateListener(a -> {
+                morph = (float) a.getAnimatedValue();
+                invalidate();
+            });
+            morphAnim.start();
         }
     }
 
@@ -382,16 +408,27 @@ final class TransportButton extends View {
             return;
         }
         if (type == 1) {
-            if (playing) {
-                float bw = s * 0.42f, gap = s * 0.34f;
-                canvas.drawRoundRect(new RectF(cx - gap - bw, cy - s, cx - gap, cy + s),
-                        bw * 0.35f, bw * 0.35f, paint);
-                canvas.drawRoundRect(new RectF(cx + gap, cy - s, cx + gap + bw, cy + s),
-                        bw * 0.35f, bw * 0.35f, paint);
-            } else {
-                p.moveTo(cx - s * 0.62f, cy - s);
-                p.lineTo(cx + s * 0.95f, cy);
-                p.lineTo(cx - s * 0.62f, cy + s);
+            // 三角を2つの四角形に分解し、一時停止の2本バーへ頂点補間する
+            float t = morph;
+            // 左片: 三角の左スライス → 左バー
+            float[][] quadL = {
+                    {-0.62f, -1f, -0.76f, -1f},
+                    {-0.05f, -0.55f, -0.34f, -1f},
+                    {-0.05f, 0.55f, -0.34f, 1f},
+                    {-0.62f, 1f, -0.76f, 1f}};
+            // 右片: 三角の先端 → 右バー
+            float[][] quadR = {
+                    {-0.05f, -0.55f, 0.34f, -1f},
+                    {0.95f, 0f, 0.76f, -1f},
+                    {0.95f, 0f, 0.76f, 1f},
+                    {-0.05f, 0.55f, 0.34f, 1f}};
+            for (float[][] quad : new float[][][]{quadL, quadR}) {
+                p.reset();
+                for (int i = 0; i < 4; i++) {
+                    float x = cx + s * (quad[i][0] + (quad[i][2] - quad[i][0]) * t);
+                    float y = cy + s * (quad[i][1] + (quad[i][3] - quad[i][1]) * t);
+                    if (i == 0) p.moveTo(x, y); else p.lineTo(x, y);
+                }
                 p.close();
                 canvas.drawPath(p, paint);
             }
@@ -519,6 +556,125 @@ final class GlassButton extends View {
         Paint.FontMetrics fm = paint.getFontMetrics();
         float baseline = h / 2f - (fm.ascent + fm.descent) / 2f;
         canvas.drawText(text, w / 2f, baseline, paint);
+        paint.clearShadowLayer();
+    }
+}
+
+/**
+ * 独自の音量オーバーレイ。右端にガラス風の縦ピルで、
+ * スピーカーアイコン＋縦バー＋パーセントを表示する。
+ * タッチは透過し、操作を邪魔しない。
+ */
+final class VolumeOverlayView extends View {
+    private final Paint paint = new Paint(Paint.ANTI_ALIAS_FLAG);
+    private int accent = Color.WHITE;
+    private float fraction = 0f; // 0..1
+    private GlassBackdrop backdrop;
+    private boolean glass = true;
+
+    VolumeOverlayView(Context c) {
+        super(c);
+        setClickable(false);
+        setFocusable(false);
+    }
+
+    void setStyle(int accent, boolean glass, GlassBackdrop backdrop) {
+        this.accent = accent;
+        this.glass = glass;
+        this.backdrop = backdrop;
+        invalidate();
+    }
+
+    void setFraction(float f) {
+        fraction = Math.max(0f, Math.min(1f, f));
+        invalidate();
+    }
+
+    @Override protected void onDraw(Canvas canvas) {
+        super.onDraw(canvas);
+        float w = getWidth(), h = getHeight();
+        if (w <= 0 || h <= 0) return;
+        float dp = getContext().getResources().getDisplayMetrics().density;
+        RectF bounds = new RectF(1.5f * dp, 1.5f * dp, w - 1.5f * dp, h - 1.5f * dp);
+        float radius = w / 2f;
+        if (glass) {
+            Glass.draw(canvas, this, bounds, radius, backdrop, 0, false, false);
+        } else {
+            paint.setStyle(Paint.Style.FILL);
+            paint.setColor(0xD914141C);
+            canvas.drawPath(Glass.shapePath(bounds, radius), paint);
+            paint.setStyle(Paint.Style.STROKE);
+            paint.setStrokeWidth(Math.max(1f, dp));
+            paint.setColor(0x33FFFFFF);
+            canvas.drawPath(Glass.shapePath(bounds, radius), paint);
+            paint.setStyle(Paint.Style.FILL);
+        }
+        float cx = w / 2f;
+        // パーセント（上部）
+        int pct = Math.round(fraction * 100f);
+        paint.setColor(Color.WHITE);
+        paint.setTextAlign(Paint.Align.CENTER);
+        paint.setFakeBoldText(true);
+        paint.setTextSize(13f * dp);
+        paint.setShadowLayer(2f * dp, 0, 1f * dp, 0x99000000);
+        canvas.drawText(pct + "%", cx, 24f * dp, paint);
+        paint.clearShadowLayer();
+        paint.setFakeBoldText(false);
+        // 縦バー（中央）
+        float barW = 6f * dp;
+        float barTop = 34f * dp;
+        float barBottom = h - 40f * dp;
+        if (barBottom > barTop + 8f * dp) {
+            RectF track = new RectF(cx - barW / 2f, barTop, cx + barW / 2f, barBottom);
+            paint.setColor(0x40FFFFFF);
+            canvas.drawRoundRect(track, barW / 2f, barW / 2f, paint);
+            float fillTop = barBottom - (barBottom - barTop) * fraction;
+            if (fraction > 0f) {
+                RectF fill = new RectF(cx - barW / 2f, fillTop,
+                        cx + barW / 2f, barBottom);
+                paint.setColor(accent);
+                canvas.drawRoundRect(fill, barW / 2f, barW / 2f, paint);
+            }
+            // つまみ
+            paint.setColor(Color.WHITE);
+            paint.setShadowLayer(2f * dp, 0, 1f * dp, 0x80000000);
+            canvas.drawCircle(cx, fillTop, 5.5f * dp, paint);
+            paint.clearShadowLayer();
+        }
+        // スピーカーアイコン（下部）。0%はミュート表示に切り替える
+        float iy = h - 20f * dp;
+        float u = 7f * dp; // アイコンの半サイズ基準
+        paint.setColor(Color.WHITE);
+        paint.setShadowLayer(2f * dp, 0, 1f * dp, 0x99000000);
+        Path sp = new Path();
+        sp.moveTo(cx - u, iy - u * 0.38f);
+        sp.lineTo(cx - u * 0.35f, iy - u * 0.38f);
+        sp.lineTo(cx + u * 0.25f, iy - u * 0.95f);
+        sp.lineTo(cx + u * 0.25f, iy + u * 0.95f);
+        sp.lineTo(cx - u * 0.35f, iy + u * 0.38f);
+        sp.lineTo(cx - u, iy + u * 0.38f);
+        sp.close();
+        canvas.drawPath(sp, paint);
+        paint.setStyle(Paint.Style.STROKE);
+        paint.setStrokeCap(Paint.Cap.ROUND);
+        if (pct <= 0) {
+            // ×マーク
+            paint.setStrokeWidth(2f * dp);
+            float mx = cx + u * 0.72f, mr = u * 0.42f;
+            canvas.drawLine(mx - mr, iy - mr, mx + mr, iy + mr, paint);
+            canvas.drawLine(mx - mr, iy + mr, mx + mr, iy - mr, paint);
+        } else {
+            // 音波アーク（音量に応じて本数が増える）
+            paint.setStrokeWidth(1.8f * dp);
+            int arcs = pct < 34 ? 1 : (pct < 67 ? 2 : 3);
+            for (int i = 0; i < arcs; i++) {
+                float ar = u * (0.55f + 0.42f * i);
+                RectF arc = new RectF(cx + u * 0.1f - ar, iy - ar,
+                        cx + u * 0.1f + ar, iy + ar);
+                canvas.drawArc(arc, -42f, 84f, false, paint);
+            }
+        }
+        paint.setStyle(Paint.Style.FILL);
         paint.clearShadowLayer();
     }
 }

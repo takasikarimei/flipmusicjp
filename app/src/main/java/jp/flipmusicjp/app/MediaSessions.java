@@ -2,6 +2,7 @@ package jp.flipmusicjp.app;
 
 import android.content.ComponentName;
 import android.content.Context;
+import android.graphics.Bitmap;
 import android.media.MediaMetadata;
 import android.media.session.MediaController;
 import android.media.session.MediaSessionManager;
@@ -75,6 +76,28 @@ final class MediaSessions {
             else if (isPlaying(mc)) tc.pause();
             else tc.play();
         } catch (Exception ignored) {}
+    }
+
+    /** 再生中なら一時停止する（スリープタイマー用）。 */
+    static void pause(Context c) {
+        MediaController mc = pick(c);
+        if (mc == null) return;
+        try {
+            if (isPlaying(mc)) mc.getTransportControls().pause();
+        } catch (Exception ignored) {}
+    }
+
+    static Bitmap artOf(MediaController mc) {
+        if (mc == null) return null;
+        try {
+            MediaMetadata m = mc.getMetadata();
+            if (m == null) return null;
+            Bitmap b = m.getBitmap(MediaMetadata.METADATA_KEY_ALBUM_ART);
+            if (b == null) b = m.getBitmap(MediaMetadata.METADATA_KEY_ART);
+            return b != null && !b.isRecycled() ? b : null;
+        } catch (Exception e) {
+            return null;
+        }
     }
 
     static String titleOf(MediaController mc) {

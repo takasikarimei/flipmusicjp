@@ -1,18 +1,26 @@
 package jp.flipmusicjp.app;
 
+import android.animation.ArgbEvaluator;
+import android.animation.ValueAnimator;
 import android.app.Activity;
+import android.app.AlarmManager;
 import android.app.AlertDialog;
+import android.app.PendingIntent;
 import android.content.ClipData;
 import android.content.ComponentName;
 import android.content.Context;
 import android.content.Intent;
+import android.content.IntentFilter;
 import android.content.res.ColorStateList;
 import android.graphics.Bitmap;
 import android.graphics.Color;
+import android.graphics.ColorMatrix;
+import android.graphics.ColorMatrixColorFilter;
 import android.graphics.Matrix;
 import android.graphics.Outline;
 import android.graphics.drawable.GradientDrawable;
 import android.media.AudioManager;
+import android.os.BatteryManager;
 import android.media.MediaMetadata;
 import android.media.session.MediaController;
 import android.media.session.MediaSessionManager;
@@ -28,7 +36,10 @@ import android.provider.Settings;
 import android.text.TextUtils;
 import android.util.TypedValue;
 import android.view.Choreographer;
+import android.view.GestureDetector;
 import android.view.Gravity;
+import android.view.HapticFeedbackConstants;
+import android.view.KeyEvent;
 import android.view.MotionEvent;
 import android.view.ViewGroup;
 import android.view.View;
@@ -49,6 +60,7 @@ import android.widget.TextView;
 import android.widget.Toast;
 
 import java.io.File;
+import java.io.FileOutputStream;
 import java.text.SimpleDateFormat;
 import java.util.Date;
 import java.util.List;
@@ -94,6 +106,23 @@ public class MainActivity extends Activity {
     private Bitmap currentArt = null;
     private final GlassBackdrop glassBackdrop = new GlassBackdrop();
     private Bitmap glassArtSource = null; // ぼかしキャッシュの元ジャケット
+    // ジャケット連動カラー（抽出はジャケットごとに1回だけ）
+    private Bitmap artAccentSource = null;
+    private int artAccentColor = 0; // 0=抽出失敗（手動色にフォールバック）
+    private int displayedAccent = 0; // 色遷移アニメーション中の現在色
+    private ValueAnimator accentAnim;
+    private long lastAccentChangeMs = 0;
+    // 独自音量オーバーレイ
+    private VolumeOverlayView volumeOverlay;
+    private TextView sleepLabel;
+    private LinearLayout aodOverlay;
+    private TextView aodClock, aodSub;
+    private GestureDetector gestureDetector;
+    private long lastGestureSkipMs = 0;
+    private float gestureVolAccum = 0f;
+    private boolean wakeTouchSuppress = false; // 減光から起こした指では操作しない
+    private String currentTitle = "", currentArtist = "";
+    private final Runnable hideVolumeRunnable = this::hideVolumeOverlay;
 
     // 設定シート
     private FrameLayout sheet;
@@ -153,6 +182,8 @@ public class MainActivity extends Activity {
             updateProgress();
             updateVolLabel();
             updateClock();
+            updateSleepLabel();
+            if (aodDimmed) updateAodOverlay();
             handler.postDelayed(this, 1000);
         }
     };
@@ -293,9 +324,17 @@ public class MainActivity extends Activity {
         sourceLabel.setShadowLayer(dp(4), 0, dp(1), 0x66000000);
         topRow.addView(sourceLabel, new LinearLayout.LayoutParams(0,
                 LinearLayout.LayoutParams.WRAP_CONTENT, 1f));
+        sleepLabel = tv("", 11, 0xCCFFFFFF, false);
+        sleepLabel.setFontFeatureSettings("tnum");
+        sleepLabel.setShadowLayer(dp(4), 0, dp(1), 0x66000000);
+        sleepLabel.setVisibility(View.GONE);
+        topRow.addView(sleepLabel, new LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.WRAP_CONTENT,
+                LinearLayout.LayoutParams.WRAP_CONTENT));
         clock = tv("", 15, Color.WHITE, true);
         clock.setGravity(Gravity.CENTER);
         clock.setLetterSpacing(0.04f);
+        clock.setFontFeatureSettings("tnum");
         clock.setShadowLayer(dp(4), 0, dp(1), 0x66000000);
         topRow.addView(clock, new LinearLayout.LayoutParams(
                 LinearLayout.LayoutParams.WRAP_CONTENT,
@@ -314,6 +353,7 @@ public class MainActivity extends Activity {
         LinearLayout.LayoutParams wrapLp = new LinearLayout.LayoutParams(
                 LinearLayout.LayoutParams.MATCH_PARENT, 0, 1f);
         content.addView(artWrap, wrapLp);
+        setupGestures();
 
         title = tv("再生中の曲なし", 27, Color.WHITE, true);
         title.setSingleLine(true);
@@ -322,6 +362,7 @@ public class MainActivity extends Activity {
         title.setSelected(true);
         title.setLetterSpacing(-0.01f);
         title.setShadowLayer(dp(6), 0, dp(2), 0x80000000);
+        title.setOnLongClickListener(v -> { shareNowPlaying(); return true; });
         content.addView(title);
 
         artist = tv("", 15, 0xD9FFFFFF, false);
@@ -376,8 +417,10 @@ public class MainActivity extends Activity {
         timeRow.setOrientation(LinearLayout.HORIZONTAL);
         elapsed = tv("0:00", 12, 0x99FFFFFF, false);
         elapsed.setGravity(Gravity.LEFT);
+        elapsed.setFontFeatureSettings("tnum");
         total = tv("0:00", 12, 0x99FFFFFF, false);
         total.setGravity(Gravity.RIGHT);
+        total.setFontFeatureSettings("tnum");
         timeRow.addView(elapsed, new LinearLayout.LayoutParams(0,
                 LinearLayout.LayoutParams.WRAP_CONTENT, 1f));
         timeRow.addView(total, new LinearLayout.LayoutParams(0,
@@ -448,6 +491,7 @@ public class MainActivity extends Activity {
         volUpBtn = pillButton("＋", v -> volume(true));
         volUpBtn.setContentDescription("音量を上げる");
         volLabel = tv("", 13, 0xCCFFFFFF, false);
+        volLabel.setFontFeatureSettings("tnum");
         volumeRow.addView(volDownBtn, new LinearLayout.LayoutParams(0, dp(32), 1f));
         volumeRow.addView(volLabel, new LinearLayout.LayoutParams(0,
                 LinearLayout.LayoutParams.WRAP_CONTENT, 1.1f));
@@ -457,6 +501,15 @@ public class MainActivity extends Activity {
         volLp.setMargins(0, dp(4), 0, 0);
         content.addView(volumeRow, volLp);
 
+        // 独自音量オーバーレイ（右端の縦ピル。タッチ透過、自動で消える）
+        volumeOverlay = new VolumeOverlayView(this);
+        volumeOverlay.setVisibility(View.GONE);
+        volumeOverlay.setAlpha(0f);
+        FrameLayout.LayoutParams voLp = new FrameLayout.LayoutParams(
+                dp(52), dp(220), Gravity.RIGHT | Gravity.CENTER_VERTICAL);
+        voLp.setMargins(0, 0, dp(10), 0);
+        root.addView(volumeOverlay, voLp);
+
         // 常時オン風モードの減光スクリム（タッチは透過）
         aodDim = new View(this);
         aodDim.setBackgroundColor(0xB3000000);
@@ -464,6 +517,26 @@ public class MainActivity extends Activity {
         aodDim.setClickable(false);
         aodDim.setFocusable(false);
         root.addView(aodDim, new FrameLayout.LayoutParams(
+                FrameLayout.LayoutParams.MATCH_PARENT,
+                FrameLayout.LayoutParams.MATCH_PARENT));
+
+        // 常時オン風の減光中だけ出す大型時計＋バッテリー＋曲名
+        aodOverlay = new LinearLayout(this);
+        aodOverlay.setOrientation(LinearLayout.VERTICAL);
+        aodOverlay.setGravity(Gravity.CENTER);
+        aodOverlay.setVisibility(View.GONE);
+        aodOverlay.setClickable(false);
+        aodClock = tv("", 64, 0xE6FFFFFF, false);
+        aodClock.setTypeface(android.graphics.Typeface.create(
+                "sans-serif-light", android.graphics.Typeface.NORMAL));
+        aodClock.setFontFeatureSettings("tnum");
+        aodOverlay.addView(aodClock);
+        aodSub = tv("", 14, 0x99FFFFFF, false);
+        aodSub.setSingleLine(true);
+        aodSub.setEllipsize(TextUtils.TruncateAt.END);
+        aodSub.setPadding(dp(24), dp(2), dp(24), 0);
+        aodOverlay.addView(aodSub);
+        root.addView(aodOverlay, new FrameLayout.LayoutParams(
                 FrameLayout.LayoutParams.MATCH_PARENT,
                 FrameLayout.LayoutParams.MATCH_PARENT));
 
@@ -719,9 +792,69 @@ public class MainActivity extends Activity {
     }
 
     // ---------- 見た目適用 ----------
+    /**
+     * メイン画面の実効アクセント色。ジャケット連動ONで全面/ぼかし背景の
+     * ときだけ抽出色を使い、それ以外（グラデーション/純黒/抽出失敗）は
+     * 手動アクセントにフォールバックする。設定シートは染めない。
+     */
+    private int targetAccent() {
+        int manual = Appearance.accent(this);
+        if (!Prefs.artAccent(this) || Prefs.bgStyle(this) < 2) return manual;
+        if (currentArt != null && artAccentSource != currentArt) {
+            artAccentColor = Appearance.extractAccent(currentArt);
+            artAccentSource = currentArt;
+        }
+        return artAccentColor != 0 ? artAccentColor : manual;
+    }
+
+    /** アクセント色だけを各UIへ反映（色遷移アニメーション用）。 */
+    private void applyAccentOnly(int accent) {
+        displayedAccent = accent;
+        if (visualizer != null) visualizer.setAccent(accent);
+        if (progress != null) progress.setAccent(accent);
+        int shape = Prefs.btnShape(this);
+        boolean glass = Prefs.btnStyle(this) == 1;
+        if (shuffleBtn != null) {
+            shuffleBtn.setStyle(accent, shape, false, glass, glassBackdrop);
+            prevBtn.setStyle(accent, shape, false, glass, glassBackdrop);
+            playBtn.setStyle(accent, shape, true, glass, glassBackdrop);
+            nextBtn.setStyle(accent, shape, false, glass, glassBackdrop);
+            plusBtn.setStyle(accent, shape, false, glass, glassBackdrop);
+        }
+        if (actionBtn != null) {
+            actionBtn.setTextColor(Appearance.onColor(accent));
+            actionBtn.setBackground(Appearance.rounded(accent, dp(999)));
+        }
+        if (volumeOverlay != null) {
+            volumeOverlay.setStyle(accent, glass, glassBackdrop);
+        }
+    }
+
+    /** 目標色へ滑らかに遷移（連続スキップ時は即切り替え）。 */
+    private void animateAccentTo(int target) {
+        if (displayedAccent == 0 || displayedAccent == target) {
+            if (accentAnim != null) accentAnim.cancel();
+            applyAccentOnly(target);
+            return;
+        }
+        long now = SystemClock.uptimeMillis();
+        boolean rapid = now - lastAccentChangeMs < 200;
+        lastAccentChangeMs = now;
+        if (accentAnim != null) accentAnim.cancel();
+        if (rapid || aodDimmed) {
+            applyAccentOnly(target);
+            return;
+        }
+        accentAnim = ValueAnimator.ofObject(new ArgbEvaluator(),
+                displayedAccent, target);
+        accentAnim.setDuration(350);
+        accentAnim.addUpdateListener(a -> applyAccentOnly((int) a.getAnimatedValue()));
+        accentAnim.start();
+    }
+
     private void applyAppearance() {
         Appearance.Theme theme = Appearance.theme(this);
-        int accent = Appearance.accent(this);
+        int accent = targetAccent();
         int bgStyle = Prefs.bgStyle(this);
 
         // 背景
@@ -730,18 +863,29 @@ public class MainActivity extends Activity {
             bgView.setBackgroundColor(Color.BLACK);
             bgView.setScaleType(ImageView.ScaleType.MATRIX);
             bgView.setImageBitmap(currentArt);
+            bgView.setColorFilter(null);
             updateBgMatrix();
-            dimView.setBackground(scrim());
+            dimView.setBackground(scrim(accent));
         } else if (bgStyle == 2 && currentArt != null) {
             bgView.setBackgroundColor(Color.BLACK);
             bgView.setScaleType(ImageView.ScaleType.CENTER_CROP);
             bgView.setImageBitmap(blurred(currentArt));
-            dimView.setBackground(scrim());
+            // ぼかし背景は彩度を落として暗くし、文字とボタンを立たせる
+            ColorMatrix cm = new ColorMatrix();
+            cm.setSaturation(0.82f);
+            ColorMatrix dim = new ColorMatrix(new float[]{
+                    0.82f, 0, 0, 0, 0, 0, 0.82f, 0, 0, 0,
+                    0, 0, 0.82f, 0, 0, 0, 0, 0, 1, 0});
+            cm.postConcat(dim);
+            bgView.setColorFilter(new ColorMatrixColorFilter(cm));
+            dimView.setBackground(scrim(accent));
         } else if (bgStyle == 0) {
+            bgView.setColorFilter(null);
             bgView.setImageDrawable(null);
             bgView.setBackgroundColor(Color.BLACK);
             dimView.setBackgroundColor(Color.TRANSPARENT);
         } else {
+            bgView.setColorFilter(null);
             bgView.setImageDrawable(null);
             bgView.setBackground(Appearance.gradient(theme.bgTop, theme.bgBottom, 0));
             dimView.setBackgroundColor(Color.TRANSPARENT);
@@ -766,7 +910,6 @@ public class MainActivity extends Activity {
         // ビジュアライザー（バー／グロー／両方。コンパクトはバーのみ簡略表示）
         boolean vizOn = Prefs.vizEnabled(this);
         int vizStyle = Prefs.vizStyle(this);
-        visualizer.setAccent(accent);
         visualizer.setEnabledViz(vizOn);
         visualizer.setBarsVisible(vizOn && vizStyle != 1);
         visualizer.setRealWanted(vizOn && Prefs.vizReal(this)
@@ -784,7 +927,6 @@ public class MainActivity extends Activity {
         }
 
         // 進行バー（ウェーブ／シンプル＋光るつまみ）
-        progress.setAccent(accent);
         progress.setStyle(Prefs.progressStyle(this) == 1
                 ? WaveProgressView.STYLE_SIMPLE : WaveProgressView.STYLE_WAVE);
 
@@ -792,11 +934,6 @@ public class MainActivity extends Activity {
         int shape = Prefs.btnShape(this);
         boolean glass = Prefs.btnStyle(this) == 1;
         updateGlassBackdrop(theme);
-        shuffleBtn.setStyle(accent, shape, false, glass, glassBackdrop);
-        prevBtn.setStyle(accent, shape, false, glass, glassBackdrop);
-        playBtn.setStyle(accent, shape, true, glass, glassBackdrop);
-        nextBtn.setStyle(accent, shape, false, glass, glassBackdrop);
-        plusBtn.setStyle(accent, shape, false, glass, glassBackdrop);
         float[] btnH = {62f, 78f, 94f};
         int th = dp(btnH[Math.max(0, Math.min(2, Prefs.btnSize(this)))]);
         LinearLayout.LayoutParams tLp = (LinearLayout.LayoutParams) transportRow.getLayoutParams();
@@ -811,8 +948,8 @@ public class MainActivity extends Activity {
         volUpBtn.setGlassStyle(glass, glassBackdrop, pillRadius);
         gearBtn.setTextColor(0xE6FFFFFF);
         gearBtn.setGlassStyle(glass, glassBackdrop, -1);
-        actionBtn.setTextColor(Appearance.onColor(accent));
-        actionBtn.setBackground(Appearance.rounded(accent, dp(999)));
+        // アクセントは1本の補間で全UIに反映する（曲切替で色が滑らかに移る）
+        animateAccentTo(accent);
 
         if (compactMode) {
             if (lastW > 0 && lastH > 0) applyCompactSizing(lastW, lastH);
@@ -884,12 +1021,14 @@ public class MainActivity extends Activity {
         }
     }
 
-    /** 下部ほど濃いスクリム（全面ジャケット時の文字可読性用）。 */
-    private GradientDrawable scrim() {
+    /** 下部ほど濃いスクリム。最下段だけ抽出色を暗くして僅かに混ぜる。 */
+    private GradientDrawable scrim(int accent) {
+        int tinted = Appearance.withAlpha(
+                Appearance.mix(Color.BLACK, accent, 0.16f), 0xD9);
         GradientDrawable g = new GradientDrawable(
                 GradientDrawable.Orientation.TOP_BOTTOM,
                 new int[]{0x40000000, 0x14000000, 0x26000000,
-                        0x73000000, 0xB8000000, 0xD9000000});
+                        0x73000000, 0xB8000000, tinted});
         g.setGradientType(GradientDrawable.LINEAR_GRADIENT);
         return g;
     }
@@ -952,6 +1091,7 @@ public class MainActivity extends Activity {
         if (controller == null) { refreshController(); return; }
         // フレームワークにはシャッフルAPIがないためカスタムアクション経由のみ
         if (invokeCustomAction(new String[]{"shuffle", "シャッフル"})) {
+            haptic(shuffleBtn);
             shuffleBtn.setActive(!shuffleBtn.isActive());
         } else {
             toast("このアプリではシャッフルを使えません");
@@ -970,7 +1110,261 @@ public class MainActivity extends Activity {
 
     private void updateClock() {
         if (clock == null) return;
-        clock.setText(new SimpleDateFormat("H:mm", Locale.JAPAN).format(new Date()));
+        int style = Prefs.clockStyle(this);
+        String pattern = style == 1 ? "h:mm a" : (style == 2 ? "H:mm:ss" : "H:mm");
+        clock.setText(new SimpleDateFormat(pattern, Locale.JAPAN).format(new Date()));
+    }
+
+    private void haptic(View v) {
+        if (!Prefs.haptics(this) || aodDimmed || v == null) return;
+        try { v.performHapticFeedback(HapticFeedbackConstants.KEYBOARD_TAP); }
+        catch (Exception ignored) {}
+    }
+
+    // ---------- ジェスチャー ----------
+    private void setupGestures() {
+        gestureDetector = new GestureDetector(this,
+                new GestureDetector.SimpleOnGestureListener() {
+            @Override public boolean onDown(MotionEvent e) { return true; }
+
+            @Override public boolean onDoubleTap(MotionEvent e) {
+                if (!gestureAllowed()) return false;
+                haptic(artWrap);
+                cmd(1);
+                return true;
+            }
+
+            @Override public boolean onScroll(MotionEvent e1, MotionEvent e2,
+                    float distanceX, float distanceY) {
+                if (!gestureAllowed() || e1 == null || e2 == null) return false;
+                float dx = e2.getX() - e1.getX();
+                float dy = e2.getY() - e1.getY();
+                // 縦方向が優勢なときだけ音量（横はフリックで曲送り）
+                if (Math.abs(dy) > Math.abs(dx) * 1.4f) {
+                    gestureVolAccum += distanceY;
+                    float step = dp(36);
+                    while (gestureVolAccum > step) {
+                        gestureVolAccum -= step;
+                        volume(true);
+                    }
+                    while (gestureVolAccum < -step) {
+                        gestureVolAccum += step;
+                        volume(false);
+                    }
+                    return true;
+                }
+                return false;
+            }
+
+            @Override public boolean onFling(MotionEvent e1, MotionEvent e2,
+                    float velocityX, float velocityY) {
+                if (!gestureAllowed() || e1 == null || e2 == null) return false;
+                float dx = e2.getX() - e1.getX();
+                float dy = e2.getY() - e1.getY();
+                if (Math.abs(dx) < dp(56) || Math.abs(dx) < Math.abs(dy) * 1.4f
+                        || Math.abs(velocityX) < 600f) return false;
+                long now = SystemClock.uptimeMillis();
+                if (now - lastGestureSkipMs < 400) return true;
+                lastGestureSkipMs = now;
+                haptic(artWrap);
+                cmd(dx < 0 ? 2 : 0); // 左スワイプ=次の曲 / 右=前の曲
+                return true;
+            }
+        });
+        artWrap.setOnTouchListener((v, e) -> {
+            if (e.getPointerCount() > 1) return true; // 複数指は誤爆防止で無視
+            if (e.getActionMasked() == MotionEvent.ACTION_DOWN) {
+                gestureVolAccum = 0f;
+            }
+            return gestureDetector.onTouchEvent(e);
+        });
+    }
+
+    private boolean gestureAllowed() {
+        return Prefs.gestures(this) && !aodDimmed && !wakeTouchSuppress
+                && (sheet == null || sheet.getVisibility() != View.VISIBLE)
+                && (modeOverlay == null
+                        || modeOverlay.getVisibility() != View.VISIBLE);
+    }
+
+    // ---------- スリープタイマー ----------
+    private void setSleepTimer(int minutes) {
+        AlarmManager am = (AlarmManager) getSystemService(Context.ALARM_SERVICE);
+        Intent i = new Intent(this, SleepReceiver.class);
+        PendingIntent pi = PendingIntent.getBroadcast(this, 77, i,
+                PendingIntent.FLAG_UPDATE_CURRENT | PendingIntent.FLAG_IMMUTABLE);
+        if (minutes <= 0) {
+            Prefs.setSleepEndMs(this, 0L);
+            if (am != null) am.cancel(pi);
+            toast("スリープタイマーを解除しました");
+        } else {
+            long end = System.currentTimeMillis() + minutes * 60_000L;
+            Prefs.setSleepEndMs(this, end);
+            if (am != null) {
+                // 正確アラームの特別許可は取らず、分単位のずれを許容する
+                am.setAndAllowWhileIdle(AlarmManager.RTC_WAKEUP, end, pi);
+            }
+            toast(minutes + "分後に再生を止めます");
+        }
+        haptic(gearBtn);
+        updateSleepLabel();
+    }
+
+    private void updateSleepLabel() {
+        if (sleepLabel == null) return;
+        long end = Prefs.sleepEndMs(this);
+        long remain = end - System.currentTimeMillis();
+        if (end <= 0 || remain <= 0) {
+            if (end > 0) Prefs.setSleepEndMs(this, 0L);
+            sleepLabel.setVisibility(View.GONE);
+            return;
+        }
+        long min = (remain + 59_999L) / 60_000L;
+        sleepLabel.setText("スリープ " + min + "分  ");
+        sleepLabel.setVisibility(compactMode ? View.GONE : View.VISIBLE);
+    }
+
+    // ---------- リピート ----------
+    private void onRepeat() {
+        if (controller == null) { refreshController(); return; }
+        if (invokeCustomAction(new String[]{"repeat", "リピート"})) {
+            haptic(gearBtn);
+            toast("リピートを切り替えました");
+        } else {
+            toast("このアプリではリピートを使えません");
+        }
+    }
+
+    // ---------- ナウプレ共有 ----------
+    private void shareNowPlaying() {
+        if (currentTitle == null || currentTitle.isEmpty()) {
+            toast("再生中の曲がありません");
+            return;
+        }
+        String text = "♪ " + currentTitle
+                + (currentArtist != null && !currentArtist.isEmpty()
+                        ? " / " + currentArtist : "")
+                + " #NowPlaying";
+        Intent send = new Intent(Intent.ACTION_SEND);
+        File card = buildShareCard();
+        if (card != null) {
+            Uri uri = UpdateFileProvider.shareUriFor(card);
+            send.setType("image/png");
+            send.putExtra(Intent.EXTRA_STREAM, uri);
+            send.putExtra(Intent.EXTRA_TEXT, text);
+            send.addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION);
+            send.setClipData(ClipData.newRawUri("", uri));
+        } else {
+            send.setType("text/plain");
+            send.putExtra(Intent.EXTRA_TEXT, text);
+        }
+        try {
+            startActivity(Intent.createChooser(send, "ナウプレを共有"));
+        } catch (Exception e) {
+            toast("共有できませんでした");
+        }
+    }
+
+    /** ジャケット＋曲名の正方形共有カード画像を生成する（失敗時null）。 */
+    private File buildShareCard() {
+        try {
+            int size = 1080;
+            Bitmap bmp = Bitmap.createBitmap(size, size, Bitmap.Config.ARGB_8888);
+            android.graphics.Canvas canvas = new android.graphics.Canvas(bmp);
+            android.graphics.Paint paint =
+                    new android.graphics.Paint(android.graphics.Paint.ANTI_ALIAS_FLAG);
+            paint.setColor(Color.BLACK);
+            canvas.drawRect(0, 0, size, size, paint);
+            if (currentArt != null && !currentArt.isRecycled()) {
+                float scale = Math.max((float) size / currentArt.getWidth(),
+                        (float) size / currentArt.getHeight());
+                float w = currentArt.getWidth() * scale;
+                float h = currentArt.getHeight() * scale;
+                android.graphics.RectF dst = new android.graphics.RectF(
+                        (size - w) / 2f, (size - h) * 0.22f,
+                        (size + w) / 2f, (size - h) * 0.22f + h);
+                paint.setFilterBitmap(true);
+                canvas.drawBitmap(currentArt, null, dst, paint);
+                paint.setFilterBitmap(false);
+            }
+            // 下部スクリム
+            paint.setShader(new android.graphics.LinearGradient(0, size * 0.45f,
+                    0, size, 0x00000000, 0xE6000000,
+                    android.graphics.Shader.TileMode.CLAMP));
+            canvas.drawRect(0, size * 0.45f, size, size, paint);
+            paint.setShader(null);
+            int accent = displayedAccent != 0 ? displayedAccent : targetAccent();
+            paint.setColor(accent);
+            canvas.drawRoundRect(new android.graphics.RectF(64, size - 300, 176, size - 288),
+                    6, 6, paint);
+            paint.setColor(Color.WHITE);
+            paint.setFakeBoldText(true);
+            paint.setTextSize(64);
+            canvas.drawText(ellipsize(currentTitle, paint, size - 128),
+                    64, size - 210, paint);
+            paint.setFakeBoldText(false);
+            paint.setTextSize(44);
+            paint.setColor(0xD9FFFFFF);
+            if (currentArtist != null && !currentArtist.isEmpty()) {
+                canvas.drawText(ellipsize(currentArtist, paint, size - 128),
+                        64, size - 140, paint);
+            }
+            paint.setTextSize(34);
+            paint.setColor(0x99FFFFFF);
+            canvas.drawText("FlipMusic JP", 64, size - 72, paint);
+            File dir = new File(getCacheDir(), "share");
+            if (!dir.exists()) dir.mkdirs();
+            File f = new File(dir, "nowplaying.png");
+            try (FileOutputStream out = new FileOutputStream(f)) {
+                bmp.compress(Bitmap.CompressFormat.PNG, 100, out);
+            }
+            return f;
+        } catch (Exception e) {
+            return null;
+        }
+    }
+
+    private String ellipsize(String text, android.graphics.Paint paint, float maxW) {
+        if (text == null) return "";
+        if (paint.measureText(text) <= maxW) return text;
+        String t = text;
+        while (t.length() > 1 && paint.measureText(t + "…") > maxW) {
+            t = t.substring(0, t.length() - 1);
+        }
+        return t + "…";
+    }
+
+    // ---------- 常時オン風オーバーレイ ----------
+    private String batteryText() {
+        try {
+            Intent i = registerReceiver(null,
+                    new IntentFilter(Intent.ACTION_BATTERY_CHANGED));
+            if (i == null) return "";
+            int level = i.getIntExtra(BatteryManager.EXTRA_LEVEL, -1);
+            int scale = i.getIntExtra(BatteryManager.EXTRA_SCALE, 100);
+            int status = i.getIntExtra(BatteryManager.EXTRA_STATUS, -1);
+            if (level < 0 || scale <= 0) return "";
+            int pct = level * 100 / scale;
+            boolean charging = status == BatteryManager.BATTERY_STATUS_CHARGING
+                    || status == BatteryManager.BATTERY_STATUS_FULL;
+            return "バッテリー " + pct + "%" + (charging ? "（充電中）" : "");
+        } catch (Exception e) {
+            return "";
+        }
+    }
+
+    private void updateAodOverlay() {
+        if (aodClock == null) return;
+        aodClock.setText(new SimpleDateFormat("H:mm", Locale.JAPAN)
+                .format(new Date()));
+        String track = currentTitle != null && !currentTitle.isEmpty()
+                ? currentTitle
+                        + (currentArtist != null && !currentArtist.isEmpty()
+                                ? " / " + currentArtist : "")
+                : "";
+        String batt = batteryText();
+        aodSub.setText(track.isEmpty() ? batt
+                : (batt.isEmpty() ? track : track + "　・　" + batt));
     }
 
     // ---------- 設定シート ----------
@@ -1096,7 +1490,8 @@ public class MainActivity extends Activity {
                 chip.setBackground(Appearance.rounded(accent, dp(999)));
             } else {
                 chip.setTextColor(0xE6FFFFFF);
-                chip.setBackground(Appearance.rounded(0x26FFFFFF, dp(999)));
+                chip.setBackground(Appearance.roundedStroke(
+                        0x1AFFFFFF, dp(999), Math.max(1, dp(1)), 0x2EFFFFFF));
             }
             chip.setOnClickListener(v -> onPick.run(idx));
             LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(0, dp(42), 1f);
@@ -1141,6 +1536,90 @@ public class MainActivity extends Activity {
         if (sheetScroll != null) sheetScroll.post(() -> sheetScroll.scrollTo(0, y));
     }
 
+    /** 最近聴いた曲＋よく聴く曲（端末内保存のみ、外部送信なし）。 */
+    private void addHistoryViews(LinearLayout parent) {
+        String raw = Prefs.historyRaw(this);
+        java.util.List<String[]> entries = new java.util.ArrayList<>();
+        if (!raw.isEmpty()) {
+            for (String line : raw.split("\n")) {
+                String[] f = line.split("\t", -1);
+                if (f.length >= 3) entries.add(f);
+            }
+        }
+        if (entries.isEmpty()) {
+            TextView none = tv("まだ履歴がありません。曲を再生するとここに残ります。",
+                    12, 0x80FFFFFF, false);
+            none.setGravity(Gravity.LEFT);
+            parent.addView(none);
+            return;
+        }
+        int shown = 0;
+        for (String[] f : entries) {
+            if (shown >= 8) break;
+            TextView row = tv("・" + f[1]
+                    + (f[2].isEmpty() ? "" : " / " + f[2]), 13, 0xE6FFFFFF, false);
+            row.setGravity(Gravity.LEFT);
+            row.setSingleLine(true);
+            row.setEllipsize(TextUtils.TruncateAt.END);
+            row.setPadding(0, dp(3), 0, dp(3));
+            parent.addView(row);
+            shown++;
+        }
+        // よく聴く曲（履歴内の出現回数順）
+        java.util.Map<String, Integer> counts = new java.util.HashMap<>();
+        for (String[] f : entries) {
+            String key = f[1] + (f[2].isEmpty() ? "" : " / " + f[2]);
+            Integer c = counts.get(key);
+            counts.put(key, c != null ? c + 1 : 1);
+        }
+        java.util.List<java.util.Map.Entry<String, Integer>> sorted =
+                new java.util.ArrayList<>(counts.entrySet());
+        java.util.Collections.sort(sorted,
+                (a, b) -> Integer.compare(b.getValue(), a.getValue()));
+        if (!sorted.isEmpty() && sorted.get(0).getValue() >= 2) {
+            TextView head = tv("よく聴く曲", 12, 0x99FFFFFF, true);
+            head.setGravity(Gravity.LEFT);
+            head.setLetterSpacing(0.12f);
+            LinearLayout.LayoutParams hLp = new LinearLayout.LayoutParams(
+                    LinearLayout.LayoutParams.MATCH_PARENT,
+                    LinearLayout.LayoutParams.WRAP_CONTENT);
+            hLp.setMargins(0, dp(12), 0, dp(4));
+            head.setLayoutParams(hLp);
+            parent.addView(head);
+            int n = 0;
+            for (java.util.Map.Entry<String, Integer> e : sorted) {
+                if (n >= 5 || e.getValue() < 2) break;
+                TextView row = tv((n + 1) + ". " + e.getKey()
+                        + "（" + e.getValue() + "回）", 13, 0xE6FFFFFF, false);
+                row.setGravity(Gravity.LEFT);
+                row.setSingleLine(true);
+                row.setEllipsize(TextUtils.TruncateAt.END);
+                row.setPadding(0, dp(3), 0, dp(3));
+                parent.addView(row);
+                n++;
+            }
+        }
+        Button clearBtn = new Button(this);
+        clearBtn.setText("履歴を消す");
+        clearBtn.setTextSize(13);
+        clearBtn.setAllCaps(false);
+        clearBtn.setTextColor(0xE6FFFFFF);
+        clearBtn.setBackground(Appearance.roundedStroke(
+                0x1AFFFFFF, dp(999), Math.max(1, dp(1)), 0x2EFFFFFF));
+        clearBtn.setOnClickListener(v -> {
+            Prefs.clearHistory(this);
+            rebuildSettingsKeepingScroll();
+        });
+        LinearLayout.LayoutParams cLp = new LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.MATCH_PARENT, dp(42));
+        cLp.setMargins(0, dp(8), 0, 0);
+        parent.addView(clearBtn, cLp);
+        TextView histNote = tv("履歴はこの端末の中だけに保存されます。",
+                11, 0x80FFFFFF, false);
+        histNote.setGravity(Gravity.LEFT);
+        parent.addView(histNote);
+    }
+
     private void buildSettingsContent() {
         sheetContent.removeAllViews();
         int accent = Appearance.accent(this);
@@ -1176,6 +1655,11 @@ public class MainActivity extends Activity {
 
         // アクセントカラー
         sheetContent.addView(sectionLabel("アクセントカラー"));
+        addToggle(sheetContent, "ジャケット連動カラー", Prefs.artAccent(this), c -> {
+            Prefs.setArtAccent(this, c);
+            applyAppearance();
+            rebuildSettingsKeepingScroll();
+        });
         LinearLayout swRow = new LinearLayout(this);
         swRow.setOrientation(LinearLayout.HORIZONTAL);
         swRow.setGravity(Gravity.CENTER);
@@ -1196,7 +1680,10 @@ public class MainActivity extends Activity {
                         FrameLayout.LayoutParams.MATCH_PARENT));
             }
             cell.setContentDescription(Appearance.ACCENT_NAMES[i]);
+            // 連動ONの間は手動色を淡く表示。タップしたら連動を切ってその色にする
+            cell.setAlpha(Prefs.artAccent(this) ? 0.38f : 1f);
             cell.setOnClickListener(v -> {
+                Prefs.setArtAccent(this, false);
                 Prefs.setAccent(this, idx);
                 applyAppearance();
                 rebuildSettingsKeepingScroll();
@@ -1204,7 +1691,10 @@ public class MainActivity extends Activity {
             swRow.addView(cell, new LinearLayout.LayoutParams(0, dp(46), 1f));
         }
         sheetContent.addView(swRow);
-        TextView accentNote = tv("テーマ既定に戻すにはテーマを選び直してください",
+        TextView accentNote = tv(Prefs.artAccent(this)
+                        ? "曲のジャケットから色を自動で合わせます（色味の薄いジャケットでは"
+                                + "手動色のまま）。下の色を選ぶと連動はOFFになります。"
+                        : "テーマ既定に戻すにはテーマを選び直してください",
                 11, 0x80FFFFFF, false);
         accentNote.setGravity(Gravity.LEFT);
         sheetContent.addView(accentNote);
@@ -1306,6 +1796,87 @@ public class MainActivity extends Activity {
                 11, 0x80FFFFFF, false);
         aodNote.setGravity(Gravity.LEFT);
         sheetContent.addView(aodNote);
+
+        // スリープタイマー
+        sheetContent.addView(sectionLabel("スリープタイマー"));
+        int[] sleepMins = {0, 15, 30, 45, 60};
+        long sleepRemain = Prefs.sleepEndMs(this) - System.currentTimeMillis();
+        int sleepSel = 0;
+        if (sleepRemain > 0) {
+            long remainMin = (sleepRemain + 59_999L) / 60_000L;
+            sleepSel = sleepMins.length - 1;
+            for (int i = 1; i < sleepMins.length; i++) {
+                if (remainMin <= sleepMins[i]) { sleepSel = i; break; }
+            }
+        }
+        addChips(sheetContent,
+                new String[]{"OFF", "15分", "30分", "45分", "60分"},
+                sleepSel, idx -> {
+                    setSleepTimer(sleepMins[idx]);
+                    rebuildSettingsKeepingScroll();
+                });
+        TextView sleepNote = tv(sleepRemain > 0
+                        ? "あと約" + ((sleepRemain + 59_999L) / 60_000L)
+                                + "分で再生を一時停止します。"
+                        : "設定した時間が過ぎると再生を一時停止します"
+                                + "（画面を消していても動作します）。",
+                11, 0x80FFFFFF, false);
+        sleepNote.setGravity(Gravity.LEFT);
+        sheetContent.addView(sleepNote);
+
+        // 操作
+        sheetContent.addView(sectionLabel("操作"));
+        addToggle(sheetContent, "ジェスチャー操作", Prefs.gestures(this), c -> {
+            Prefs.setGestures(this, c);
+        });
+        TextView gestureNote = tv("ジャケット面を左スワイプで次の曲、右スワイプで前の曲、"
+                + "上下スワイプで音量、ダブルタップで再生／一時停止。",
+                11, 0x80FFFFFF, false);
+        gestureNote.setGravity(Gravity.LEFT);
+        sheetContent.addView(gestureNote);
+        addToggle(sheetContent, "触覚フィードバック", Prefs.haptics(this), c -> {
+            Prefs.setHaptics(this, c);
+        });
+        sheetContent.addView(sectionLabel("時計の表示"));
+        addChips(sheetContent, new String[]{"24時間", "12時間", "秒付き"},
+                Prefs.clockStyle(this), idx -> {
+                    Prefs.setClockStyle(this, idx);
+                    updateClock();
+                    rebuildSettingsKeepingScroll();
+                });
+
+        // 共有・リピート
+        sheetContent.addView(sectionLabel("ナウプレ・リピート"));
+        Button shareBtn = new Button(this);
+        shareBtn.setText("ナウプレを共有（カード画像）");
+        shareBtn.setTextSize(15);
+        shareBtn.setAllCaps(false);
+        shareBtn.setTextColor(Appearance.onColor(accent));
+        shareBtn.setBackground(Appearance.rounded(accent, dp(999)));
+        shareBtn.setOnClickListener(v -> shareNowPlaying());
+        LinearLayout.LayoutParams shLp = new LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.MATCH_PARENT, dp(46));
+        shLp.setMargins(0, dp(2), 0, dp(8));
+        sheetContent.addView(shareBtn, shLp);
+        Button repeatBtn = new Button(this);
+        repeatBtn.setText("リピートを切り替える");
+        repeatBtn.setTextSize(15);
+        repeatBtn.setAllCaps(false);
+        repeatBtn.setTextColor(0xE6FFFFFF);
+        repeatBtn.setBackground(Appearance.roundedStroke(
+                0x1AFFFFFF, dp(999), Math.max(1, dp(1)), 0x2EFFFFFF));
+        repeatBtn.setOnClickListener(v -> onRepeat());
+        sheetContent.addView(repeatBtn, new LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.MATCH_PARENT, dp(46)));
+        TextView repeatNote = tv("リピートは再生アプリ側が対応している場合のみ動作します。"
+                + "曲名の長押しでもナウプレを共有できます。",
+                11, 0x80FFFFFF, false);
+        repeatNote.setGravity(Gravity.LEFT);
+        sheetContent.addView(repeatNote);
+
+        // 再生履歴（端末内のみ）
+        sheetContent.addView(sectionLabel("最近聴いた曲"));
+        addHistoryViews(sheetContent);
 
         // 自動表示
         sheetContent.addView(sectionLabel("自動表示"));
@@ -1485,7 +2056,7 @@ public class MainActivity extends Activity {
         title.setText("再生中の曲なし");
         artist.setText("");
         currentArt = null;
-        if (Prefs.bgStyle(this) >= 2 || Prefs.btnStyle(this) == 1) applyAppearance();
+        applyAppearance();
         durationMs = 0;
         playing = false;
         visualizer.setPlaying(false);
@@ -1598,11 +2169,18 @@ public class MainActivity extends Activity {
         if (a == null) a = m.getString(MediaMetadata.METADATA_KEY_ALBUM_ARTIST);
         title.setText(t != null ? t : "（タイトルなし）");
         artist.setText(a != null ? a : "");
+        currentTitle = t != null ? t : "";
+        currentArtist = a != null ? a : "";
         String trackKey = (t != null ? t : "") + "\n" + (a != null ? a : "");
         progress.setSeed(trackKey);
         visualizer.setSeed(trackKey);
-        if (!trackKey.equals(lastTrackKey) && !lastTrackKey.isEmpty()) {
-            crossfadeTrack();
+        if (!trackKey.equals(lastTrackKey)) {
+            if (!lastTrackKey.isEmpty()) crossfadeTrack();
+            PlaybackState ps = controller != null
+                    ? controller.getPlaybackState() : null;
+            if (ps != null && ps.getState() == PlaybackState.STATE_PLAYING) {
+                Prefs.recordHistory(this, currentTitle, currentArtist);
+            }
         }
         lastTrackKey = trackKey;
         durationMs = m.getLong(MediaMetadata.METADATA_KEY_DURATION);
@@ -1621,15 +2199,23 @@ public class MainActivity extends Activity {
             } catch (Exception ignored) {}
         }
         currentArt = bmp;
-        if (Prefs.bgStyle(this) >= 2 || Prefs.btnStyle(this) == 1) applyAppearance();
+        applyAppearance();
         updateProgress();
         MusicWidgetProvider.updateAll(this);
     }
 
     /** 曲が変わったときの小さなクロスフェード（ジャケット＋曲名）。 */
     private void crossfadeTrack() {
+        bgView.animate().cancel();
         bgView.setAlpha(0.25f);
-        bgView.animate().alpha(1f).setDuration(450).start();
+        // 顔が沈まないよう上寄りを軸に、ほんの少しだけ寄って戻る
+        bgView.setPivotX(bgView.getWidth() / 2f);
+        bgView.setPivotY(bgView.getHeight() * 0.22f);
+        float from = aodDimmed ? 1f : 1.02f;
+        bgView.setScaleX(from);
+        bgView.setScaleY(from);
+        bgView.animate().alpha(1f).scaleX(1f).scaleY(1f)
+                .setDuration(450).start();
         for (TextView tv : new TextView[]{title, artist}) {
             tv.setAlpha(0f);
             tv.setTranslationY(dp(6));
@@ -1687,6 +2273,7 @@ public class MainActivity extends Activity {
     // ---------- 操作 ----------
     private void cmd(int which) {
         if (controller == null) { refreshController(); return; }
+        haptic(playBtn);
         try {
             MediaController.TransportControls tc = controller.getTransportControls();
             if (which == 0) tc.skipToPrevious();
@@ -1708,6 +2295,70 @@ public class MainActivity extends Activity {
                     up ? AudioManager.ADJUST_RAISE : AudioManager.ADJUST_LOWER, 0);
         } catch (Exception ignored) {}
         updateVolLabel();
+        showVolumeOverlay();
+    }
+
+    /** 独自音量オーバーレイを表示し、1.6秒後にフェードアウトする。 */
+    private void showVolumeOverlay() {
+        if (volumeOverlay == null || audio == null) return;
+        int cur = audio.getStreamVolume(AudioManager.STREAM_MUSIC);
+        int max = audio.getStreamMaxVolume(AudioManager.STREAM_MUSIC);
+        boolean muted = false;
+        try { muted = audio.isStreamMute(AudioManager.STREAM_MUSIC); }
+        catch (Exception ignored) {}
+        float f = muted || max <= 0 ? 0f : (float) cur / (float) max;
+        boolean glass = Prefs.btnStyle(this) == 1;
+        volumeOverlay.setStyle(displayedAccent != 0 ? displayedAccent
+                : targetAccent(), glass, glassBackdrop);
+        volumeOverlay.setFraction(f);
+        // コンパクトモードでは小さく（右端・中央寄せのまま）
+        FrameLayout.LayoutParams lp =
+                (FrameLayout.LayoutParams) volumeOverlay.getLayoutParams();
+        int wantW = compactMode ? dp(42) : dp(52);
+        int wantH = compactMode ? dp(150) : dp(220);
+        if (lastH > 0) wantH = Math.min(wantH, (int) (lastH * 0.72f));
+        if (lp.width != wantW || lp.height != wantH) {
+            lp.width = wantW;
+            lp.height = wantH;
+            lp.setMargins(0, 0, compactMode ? dp(6) : dp(10), 0);
+            volumeOverlay.setLayoutParams(lp);
+        }
+        handler.removeCallbacks(hideVolumeRunnable);
+        volumeOverlay.animate().cancel();
+        volumeOverlay.setVisibility(View.VISIBLE);
+        volumeOverlay.animate().alpha(1f).setDuration(140).start();
+        handler.postDelayed(hideVolumeRunnable, 1600);
+    }
+
+    private void hideVolumeOverlay() {
+        if (volumeOverlay == null) return;
+        volumeOverlay.animate().alpha(0f).setDuration(260)
+                .withEndAction(() -> volumeOverlay.setVisibility(View.GONE))
+                .start();
+    }
+
+    /**
+     * ハードウェア音量キーはシステムパネルを出さず、自前で音量を変えて
+     * 独自オーバーレイを出す（この画面が表示中のときだけ）。
+     */
+    @Override public boolean onKeyDown(int keyCode, KeyEvent event) {
+        if (keyCode == KeyEvent.KEYCODE_VOLUME_UP
+                || keyCode == KeyEvent.KEYCODE_VOLUME_DOWN
+                || keyCode == KeyEvent.KEYCODE_VOLUME_MUTE) {
+            try {
+                int dir = keyCode == KeyEvent.KEYCODE_VOLUME_UP
+                        ? AudioManager.ADJUST_RAISE
+                        : keyCode == KeyEvent.KEYCODE_VOLUME_DOWN
+                                ? AudioManager.ADJUST_LOWER
+                                : AudioManager.ADJUST_TOGGLE_MUTE;
+                audio.adjustStreamVolume(AudioManager.STREAM_MUSIC, dir, 0);
+            } catch (Exception ignored) {}
+            updateVolLabel();
+            showVolumeOverlay();
+            resetAodIdleTimer();
+            return true;
+        }
+        return super.onKeyDown(keyCode, event);
     }
 
     private void updateVolLabel() {
@@ -2125,8 +2776,11 @@ public class MainActivity extends Activity {
             getWindow().setAttributes(lp);
         } catch (Exception ignored) {}
         if (aodDim != null) aodDim.setVisibility(View.VISIBLE);
+        updateAodOverlay();
+        if (aodOverlay != null) aodOverlay.setVisibility(View.VISIBLE);
         if (content != null) content.setAlpha(0.55f);
         visualizer.setDimmed(true);
+        if (playBtn != null) playBtn.setMorphEnabled(false);
         aodShiftStep = 0;
         applyAodShift();
         handler.removeCallbacks(aodShiftRunnable);
@@ -2144,7 +2798,9 @@ public class MainActivity extends Activity {
             getWindow().setAttributes(lp);
         } catch (Exception ignored) {}
         if (aodDim != null) aodDim.setVisibility(View.GONE);
+        if (aodOverlay != null) aodOverlay.setVisibility(View.GONE);
         visualizer.setDimmed(false);
+        if (playBtn != null) playBtn.setMorphEnabled(true);
         if (content != null) {
             content.setAlpha(1f);
             content.setTranslationX(0f);
@@ -2160,6 +2816,10 @@ public class MainActivity extends Activity {
         aodShiftStep++;
         content.setTranslationX(dp(o[0]));
         content.setTranslationY(dp(o[1]));
+        if (aodOverlay != null) {
+            aodOverlay.setTranslationX(dp(o[0]));
+            aodOverlay.setTranslationY(dp(o[1]));
+        }
     }
 
     private void toast(String s) { Toast.makeText(this, s, Toast.LENGTH_SHORT).show(); }

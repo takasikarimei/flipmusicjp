@@ -97,6 +97,10 @@ final class Prefs {
     static int accent(Context c) { return getInt(c, "accent", -1); }
     static void setAccent(Context c, int v) { putInt(c, "accent", v); }
 
+    /** ジャケット連動カラー（既定ON。抽出失敗時は手動アクセントにフォールバック）。 */
+    static boolean artAccent(Context c) { return getBool(c, "art_accent", true); }
+    static void setArtAccent(Context c, boolean v) { putBool(c, "art_accent", v); }
+
     /** 背景: 0=純黒 1=グラデーション 2=ジャケットぼかし 3=ジャケット全面。
      *  v0.3.1で全面を既定にしたためキーを変え、旧設定は引き継がない。 */
     static int bgStyle(Context c) { return getInt(c, "bg_style2", 3); }
@@ -151,6 +155,59 @@ final class Prefs {
      *  設定でONにしたときだけ権限を要求する）。 */
     static boolean vizReal(Context c) { return getBool(c, "viz_real", false); }
     static void setVizReal(Context c, boolean v) { putBool(c, "viz_real", v); }
+
+    // ---- v5.0 追加 ----
+    /** ジェスチャー操作（ジャケット面スワイプ等。既定ON）。 */
+    static boolean gestures(Context c) { return getBool(c, "gestures", true); }
+    static void setGestures(Context c, boolean v) { putBool(c, "gestures", v); }
+
+    /** 触覚フィードバック（既定ON）。 */
+    static boolean haptics(Context c) { return getBool(c, "haptics", true); }
+    static void setHaptics(Context c, boolean v) { putBool(c, "haptics", v); }
+
+    /** 時計スタイル: 0=24時間 1=12時間 2=24時間+秒。 */
+    static int clockStyle(Context c) { return getInt(c, "clock_style", 0); }
+    static void setClockStyle(Context c, int v) { putInt(c, "clock_style", v); }
+
+    /** スリープタイマー終了時刻（epoch ms、0=無効）。 */
+    static long sleepEndMs(Context c) { return sp(c).getLong("sleep_end_ms", 0L); }
+    static void setSleepEndMs(Context c, long v) {
+        sp(c).edit().putLong("sleep_end_ms", v).apply();
+    }
+
+    /** 再生履歴（端末内のみ。1行=時刻\t曲名\tアーティスト、新しい順、最大50件）。 */
+    static String historyRaw(Context c) { return sp(c).getString("play_history", ""); }
+
+    static void recordHistory(Context c, String title, String artist) {
+        if (title == null || title.isEmpty()) return;
+        String cleanT = title.replace('\t', ' ').replace('\n', ' ');
+        String cleanA = (artist != null ? artist : "").replace('\t', ' ').replace('\n', ' ');
+        String[] lines = historyRaw(c).split("\n");
+        // 直近10分以内に同じ曲が記録済みなら二重記録しない
+        long now = System.currentTimeMillis();
+        for (String line : lines) {
+            String[] f = line.split("\t", -1);
+            if (f.length >= 3 && f[1].equals(cleanT) && f[2].equals(cleanA)) {
+                try {
+                    if (now - Long.parseLong(f[0]) < 10 * 60 * 1000L) return;
+                } catch (Exception ignored) {}
+                break;
+            }
+        }
+        StringBuilder sb = new StringBuilder();
+        sb.append(now).append('\t').append(cleanT).append('\t').append(cleanA);
+        int kept = 1;
+        for (String line : lines) {
+            if (line.isEmpty() || kept >= 50) continue;
+            sb.append('\n').append(line);
+            kept++;
+        }
+        sp(c).edit().putString("play_history", sb.toString()).apply();
+    }
+
+    static void clearHistory(Context c) {
+        sp(c).edit().remove("play_history").apply();
+    }
 
     // ---- アプリ内アップデート ----
     /** 最後に自動で更新確認した時刻（ms）。 */

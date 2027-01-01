@@ -1,6 +1,7 @@
 package jp.flipmusicjp.app;
 
 import android.content.Context;
+import android.graphics.Bitmap;
 import android.graphics.Color;
 import android.graphics.drawable.GradientDrawable;
 
@@ -23,6 +24,9 @@ final class Appearance {
             new Theme("さくら",       0xFFFF8FB3, 0xFF33101F, 0xFF0D0509, 0xFFFFD1DC),
             new Theme("オーシャン",   0xFF38BDF8, 0xFF06304A, 0xFF020B14, 0xFF7DD3FC),
             new Theme("モノクロ",     0xFFFFFFFF, 0xFF232323, 0xFF000000, 0xFF9E9E9E),
+            new Theme("サンセット",   0xFFFF9E57, 0xFF3D1608, 0xFF120602, 0xFFFFC46B),
+            new Theme("フォレスト",   0xFF6EE7A0, 0xFF0A2E1B, 0xFF020D06, 0xFFA7F3C9),
+            new Theme("ハイコントラスト", 0xFFFFD600, 0xFF000000, 0xFF000000, 0xFFFFFFFF),
     };
 
     static final int[] ACCENTS = {
@@ -45,6 +49,64 @@ final class Appearance {
         int i = Prefs.accent(c);
         if (i >= 0 && i < ACCENTS.length) return ACCENTS[i];
         return theme(c).accent;
+    }
+
+    /**
+     * ジャケットからアクセント色を抽出する。24px程度に縮小してから
+     * 色相ヒストグラム（彩度で重み付け）で代表色相を選び、暗い背景の上で
+     * 読める明度・彩度に正規化する。無彩色に近いジャケットや失敗時は
+     * 0を返し、呼び出し側で手動アクセントにフォールバックする。
+     */
+    static int extractAccent(Bitmap art) {
+        if (art == null || art.isRecycled()) return 0;
+        try {
+            int sw = 24;
+            int sh = Math.max(1, Math.round(24f * art.getHeight() / art.getWidth()));
+            Bitmap tiny = Bitmap.createScaledBitmap(art, sw, sh, true);
+            float[] bins = new float[36];
+            float[] hsv = new float[3];
+            float totalW = 0f;
+            for (int y = 0; y < sh; y++) {
+                for (int x = 0; x < sw; x++) {
+                    int px = tiny.getPixel(x, y);
+                    if (Color.alpha(px) < 200) continue;
+                    Color.colorToHSV(px, hsv);
+                    float sat = hsv[1], val = hsv[2];
+                    // 肌色・茶・グレーが代表にならないよう低彩度と極端な明暗を捨てる
+                    if (sat < 0.28f || val < 0.12f || val > 0.97f) continue;
+                    float w = sat * sat * (0.35f + 0.65f * val);
+                    int bin = Math.min(35, (int) (hsv[0] / 10f));
+                    bins[bin] += w;
+                    totalW += w;
+                }
+            }
+            if (totalW < 1.2f) return 0; // 色味が薄いジャケットはフォールバック
+            int best = 0;
+            for (int i = 1; i < 36; i++) if (bins[i] > bins[best]) best = i;
+            // 隣接ビンも含めて色相の重心を取る（境界で色が跳ねないように）
+            double sx = 0, sy = 0;
+            for (int d = -1; d <= 1; d++) {
+                int i = (best + d + 36) % 36;
+                double ang = Math.toRadians(i * 10 + 5);
+                sx += Math.cos(ang) * bins[i];
+                sy += Math.sin(ang) * bins[i];
+            }
+            float hue = (float) Math.toDegrees(Math.atan2(sy, sx));
+            if (hue < 0) hue += 360f;
+            // 暗背景で映える彩度・明度に正規化（白文字とも競合しない範囲）
+            return Color.HSVToColor(new float[]{hue, 0.62f, 0.96f});
+        } catch (Exception e) {
+            return 0;
+        }
+    }
+
+    /** 2色を混ぜる（f=0でa、1でb）。 */
+    static int mix(int a, int b, float f) {
+        f = Math.max(0f, Math.min(1f, f));
+        int r = Math.round(Color.red(a) + (Color.red(b) - Color.red(a)) * f);
+        int g = Math.round(Color.green(a) + (Color.green(b) - Color.green(a)) * f);
+        int bl = Math.round(Color.blue(a) + (Color.blue(b) - Color.blue(a)) * f);
+        return Color.rgb(r, g, bl);
     }
 
     static int dp(Context c, float v) {

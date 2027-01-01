@@ -27,24 +27,51 @@ public final class UpdateFileProvider extends ContentProvider {
                 .build();
     }
 
+    /** ナウプレ共有カード画像用（cache/share 配下）。 */
+    static Uri shareUriFor(File f) {
+        return new Uri.Builder()
+                .scheme("content")
+                .authority(AUTHORITY)
+                .appendPath("share")
+                .appendPath(f.getName())
+                .build();
+    }
+
+    private File resolve(Uri uri) throws Exception {
+        java.util.List<String> seg = uri.getPathSegments();
+        if (seg.size() == 2 && "share".equals(seg.get(0))) {
+            String name = seg.get(1);
+            if (name.contains("/") || name.contains("..")) {
+                throw new FileNotFoundException("invalid name");
+            }
+            File dir = new File(getContext().getCacheDir(), "share");
+            File f = new File(dir, name);
+            if (!f.getCanonicalPath().startsWith(
+                    dir.getCanonicalPath() + File.separator) || !f.isFile()) {
+                throw new FileNotFoundException("not found");
+            }
+            return f;
+        }
+        File dir = new File(getContext().getCacheDir(), "updates");
+        String name = uri.getLastPathSegment();
+        if (name == null || name.contains("/") || name.contains("..")) {
+            throw new FileNotFoundException("invalid name");
+        }
+        File f = new File(dir, name);
+        if (!f.getCanonicalPath().startsWith(
+                dir.getCanonicalPath() + File.separator) || !f.isFile()) {
+            throw new FileNotFoundException("not found");
+        }
+        return f;
+    }
+
     @Override public boolean onCreate() { return true; }
 
     @Override
     public ParcelFileDescriptor openFile(Uri uri, String mode)
             throws FileNotFoundException {
         try {
-            File dir = new File(getContext().getCacheDir(), "updates");
-            String name = uri.getLastPathSegment();
-            if (name == null || name.contains("/") || name.contains("..")) {
-                throw new FileNotFoundException("invalid name");
-            }
-            File f = new File(dir, name);
-            String canonDir = dir.getCanonicalPath();
-            String canonFile = f.getCanonicalPath();
-            if (!canonFile.startsWith(canonDir + File.separator)
-                    || !f.isFile()) {
-                throw new FileNotFoundException("not found");
-            }
+            File f = resolve(uri);
             return ParcelFileDescriptor.open(f,
                     ParcelFileDescriptor.MODE_READ_ONLY);
         } catch (FileNotFoundException e) {
@@ -61,9 +88,7 @@ public final class UpdateFileProvider extends ContentProvider {
     @Override public Cursor query(Uri uri, String[] p, String s,
                                   String[] a, String o) {
         try {
-            File dir = new File(getContext().getCacheDir(), "updates");
-            String name = uri.getLastPathSegment();
-            File f = new File(dir, name != null ? name : "");
+            File f = resolve(uri);
             MatrixCursor cursor = new MatrixCursor(
                     new String[]{OpenableColumns.DISPLAY_NAME, OpenableColumns.SIZE});
             cursor.addRow(new Object[]{f.getName(), f.isFile() ? f.length() : 0L});
