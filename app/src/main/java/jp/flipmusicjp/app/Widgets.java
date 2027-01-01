@@ -1230,7 +1230,7 @@ final class IslandView extends View {
     // 固定フレームのままだと透明な帯までタッチを吸ってしまうため。
     // オーバーレイ側がリサイズと同時に窓x座標を補正し、
     // ピル中心を動かさない（v5.2.30）。
-    private boolean frameExpanded = false;
+    private boolean frameExpanded = true; // v5.2.33: 常時展開寸法で固定（窓リサイズ廃止）
     private float morphW = 0f, morphH = 0f;
     private final Object morphWKey = new Object();
     private final Object morphHKey = new Object();
@@ -1315,31 +1315,26 @@ final class IslandView extends View {
     int frameWidthPx() { return frameWidthPx(frameExpanded); }
 
     int frameWidthPx(boolean expanded) {
+        // v5.2.33: 展開・収束で窓をリサイズしない（瞬間移動の根治）。
+        // 常に展開寸法を返す。
         android.util.DisplayMetrics dm =
                 getResources().getDisplayMetrics();
         float dp = dm.density * uiScale;
-        float w = expanded
-                ? Math.min(dm.widthPixels,
-                        Math.min(BIG_W, dm.widthPixels / dp * 0.92f) * dp)
-                : Math.min(dm.widthPixels,
-                        (cameraPill ? SMALL_W_CAMERA : SMALL_W_PLAIN) * dp);
+        float w = Math.min(dm.widthPixels,
+                Math.min(BIG_W, dm.widthPixels / dp * 0.92f) * dp);
         return Math.round(w);
     }
 
     int frameHeightPx(boolean expanded) {
         float dp = getResources().getDisplayMetrics().density * uiScale;
-        return Math.round((expanded ? BIG_H : SMALL_H) * dp);
+        return Math.round(BIG_H * dp); // 常時展開寸法
     }
 
     boolean isFrameExpanded() { return frameExpanded; }
 
     private void setFrameExpanded(boolean v) {
-        if (frameExpanded == v) return;
-        frameExpanded = v;
-        // 窓サイズと窓x座標を同一トランザクションで変えられるよう
-        // 先に通知する（別々に変えると1フレーム中心がずれる）
-        if (frameListener != null) frameListener.run();
-        requestLayout();
+        // v5.2.33: フレームは常時展開寸法。リサイズも通知もしない。
+        frameExpanded = true;
     }
 
     /** インカメ位置プリセット用: 通常時ピルを小さくする（メイン画面のみ）。 */
@@ -1566,12 +1561,8 @@ final class IslandView extends View {
                 Math.min(BIG_W, maxW / dp * 0.92f) * dp);
         smallWpx = smallW; bigWpx = bigW;
         smallHpx = SMALL_H * dp; bigHpx = BIG_H * dp;
-        if (frameExpanded) {
-            setMeasuredDimension(Math.round(bigW), Math.round(bigHpx));
-        } else {
-            setMeasuredDimension(Math.round(smallW),
-                    Math.round(smallHpx));
-        }
+        // 常時展開寸法で測る（ピルは中央でモーフのみ）
+        setMeasuredDimension(Math.round(bigW), Math.round(bigHpx));
     }
 
     /** 現在のピル矩形（モーフィング中はビューより小さい）。 */
@@ -1761,7 +1752,7 @@ final class IslandView extends View {
         playPop = 1f;
         pressScale = 1f;
         appear = 0f;
-        frameExpanded = morphTarget > 0.5f;
+        frameExpanded = true;
         super.onDetachedFromWindow();
     }
 

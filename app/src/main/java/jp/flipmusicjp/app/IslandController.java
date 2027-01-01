@@ -210,21 +210,7 @@ final class IslandController {
         // 左上基準で置き、中心xから窓xを自前計算する。フレーム
         // リサイズと同時にxを補正しないと中心がずれて横に動く。
         islandLp.gravity = Gravity.TOP | Gravity.LEFT;
-        island.setFrameListener(() -> {
-            if (centerXPx == Integer.MIN_VALUE || islandLp == null) return;
-            // 窓サイズとx座標を同一トランザクションで一括更新する。
-            // 別々に変えると旧サイズのままxだけ先に動き、
-            // 展開時に中心が左へ寄って見える（録画で確認）。
-            boolean exp = island.isFrameExpanded();
-            islandLp.width = island.frameWidthPx(exp);
-            islandLp.height = island.frameHeightPx(exp);
-            islandLp.x = centerXPx - islandLp.width / 2;
-            lastLpX = islandLp.x;
-            if (islandAdded && wm != null) {
-                try { wm.updateViewLayout(island, islandLp); }
-                catch (Exception ignored) {}
-            }
-        });
+        // v5.2.33: 窓サイズ・位置は表示中一切変更しない（瞬間移動根治）
         // フレーム変更時のウィンドウアニメーションを切る
         // （リサイズ時に中央へ戻る横スライドが出るのを防ぐ）
         islandLp.windowAnimations = 0;
