@@ -138,6 +138,7 @@ public class MainActivity extends Activity {
     private WaveProgressView progress;
     private VisualizerView visualizer;
     private String lastTrackKey = "";
+    private long lastManualSkipMs = 0L; // 自分で曲送りした時刻
     private TransportButton shuffleBtn, prevBtn, playBtn, nextBtn, plusBtn;
     private GlassButton volDownBtn, volUpBtn, gearBtn, lyricsBtn;
     private LiquidTextButton actionBtn;
@@ -4694,7 +4695,10 @@ public class MainActivity extends Activity {
         updateProgress();
         MusicWidgetProvider.updateAll(this);
         if (trackChanged && lyricsOpen) fetchLyrics();
-        if (trackChanged && !currentTitle.isEmpty() && resumed) {
+        // 曲が自動で次へ変わっただけではアイランドを展開しない。
+        // 自分で曲送りした直後（4秒以内）だけ従来どおり展開する。
+        if (trackChanged && !currentTitle.isEmpty() && resumed
+                && SystemClock.uptimeMillis() - lastManualSkipMs < 4000L) {
             islandEvent("", -1f);
         }
     }
@@ -5248,6 +5252,9 @@ public class MainActivity extends Activity {
 
     // ---------- 操作 ----------
     private void cmd(int which) {
+        if (which == 0 || which == 2) {
+            lastManualSkipMs = SystemClock.uptimeMillis();
+        }
         if (controller == null) { refreshController(); return; }
         haptic(playBtn);
         try {

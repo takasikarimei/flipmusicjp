@@ -1192,8 +1192,9 @@ final class IslandView extends View {
     }
 
     // 本家の比率に寄せた寸法（dp、uiScale適用前）
-    private static final float SMALL_W_CAMERA = 126f;
-    private static final float SMALL_W_PLAIN = 132f;
+    // 通常時も本家みたく横広に（v5.2.29で126/132dpから拡大）
+    private static final float SMALL_W_CAMERA = 168f;
+    private static final float SMALL_W_PLAIN = 176f;
     private static final float SMALL_H = 37f;
     private static final float BIG_W = 352f;
     private static final float BIG_H = 108f;

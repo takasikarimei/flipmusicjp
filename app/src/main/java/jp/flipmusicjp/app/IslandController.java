@@ -62,6 +62,7 @@ final class IslandController {
     private MediaController watched;
     private String lastTitle = "";
     private boolean lastPlaying = false;
+    private long lastManualSkipMs = 0L; // 自分で曲送りした時刻
     // 一時停止直後の猶予（この時刻までは「一時停止」表示を残す）
     private long pauseGraceUntilMs = 0L;
     private final Runnable graceHideRunnable = this::updateVisibility;
@@ -153,6 +154,7 @@ final class IslandController {
         island = new IslandView(context);
         island.setListener(new IslandView.Listener() {
             @Override public void onPrev() {
+                lastManualSkipMs = SystemClock.uptimeMillis();
                 MediaSessions.control(context, 0);
             }
 
@@ -161,6 +163,7 @@ final class IslandController {
             }
 
             @Override public void onNext() {
+                lastManualSkipMs = SystemClock.uptimeMillis();
                 MediaSessions.control(context, 2);
             }
 
@@ -413,7 +416,10 @@ final class IslandController {
         }
         boolean titleChanged = title != null && !title.equals(lastTitle)
                 && !lastTitle.isEmpty();
-        if (metadataChanged && titleChanged) {
+        // 曲が自動で次へ変わっただけでは展開しない。自分で
+        // 曲送りした直後（4秒以内）だけ従来どおり展開する。
+        if (metadataChanged && titleChanged
+                && SystemClock.uptimeMillis() - lastManualSkipMs < 4000L) {
             showEvent("", -1f);
         } else if (playing != lastPlaying && title != null && !title.isEmpty()) {
             showEvent(playing ? "再生中" : "一時停止", -1f);
