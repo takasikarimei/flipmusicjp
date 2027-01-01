@@ -2,4 +2,4 @@
 .keystore-pass
 build/
 dist/*.idsig
-dist/FlipMusicJP-v0.3.4.apk
+dist/*.apk

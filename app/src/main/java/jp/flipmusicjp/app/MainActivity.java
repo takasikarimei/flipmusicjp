@@ -33,7 +33,9 @@ import android.view.MotionEvent;
 import android.view.ViewGroup;
 import android.view.View;
 import android.view.ViewOutlineProvider;
+import android.view.Window;
 import android.view.WindowInsets;
+import android.view.WindowInsetsController;
 import android.view.WindowManager;
 import android.widget.Button;
 import android.widget.CheckBox;
@@ -166,8 +168,61 @@ public class MainActivity extends Activity {
                 }
             };
 
+    /**
+     * エッジツーエッジ表示。カバー画面下部のジェスチャーバー領域まで
+     * 背景（ジャケット＋スクリム）を伸ばし、白い帯をなくす。
+     * システムバーは透明化して没入表示（スワイプで一時表示）にし、
+     * 操作部はインセット分だけ避けてタップ可能に保つ。
+     */
+    private void applyEdgeToEdge() {
+        Window w = getWindow();
+        w.setBackgroundDrawable(new android.graphics.drawable.ColorDrawable(Color.BLACK));
+        w.clearFlags(WindowManager.LayoutParams.FLAG_TRANSLUCENT_STATUS
+                | WindowManager.LayoutParams.FLAG_TRANSLUCENT_NAVIGATION);
+        w.addFlags(WindowManager.LayoutParams.FLAG_DRAWS_SYSTEM_BAR_BACKGROUNDS);
+        w.setStatusBarColor(Color.TRANSPARENT);
+        w.setNavigationBarColor(Color.TRANSPARENT);
+        if (Build.VERSION.SDK_INT >= 29) {
+            w.setStatusBarContrastEnforced(false);
+            w.setNavigationBarContrastEnforced(false);
+        }
+        WindowManager.LayoutParams attrs = w.getAttributes();
+        if (Build.VERSION.SDK_INT >= 30) {
+            attrs.layoutInDisplayCutoutMode =
+                    WindowManager.LayoutParams.LAYOUT_IN_DISPLAY_CUTOUT_MODE_ALWAYS;
+        } else if (Build.VERSION.SDK_INT >= 28) {
+            attrs.layoutInDisplayCutoutMode =
+                    WindowManager.LayoutParams.LAYOUT_IN_DISPLAY_CUTOUT_MODE_SHORT_EDGES;
+        }
+        w.setAttributes(attrs);
+        View decor = w.getDecorView();
+        if (Build.VERSION.SDK_INT >= 30) {
+            w.setDecorFitsSystemWindows(false);
+            WindowInsetsController c = decor.getWindowInsetsController();
+            if (c != null) {
+                c.setSystemBarsBehavior(
+                        WindowInsetsController.BEHAVIOR_SHOW_TRANSIENT_BARS_BY_SWIPE);
+                c.hide(WindowInsets.Type.systemBars());
+            }
+        } else {
+            decor.setSystemUiVisibility(
+                    View.SYSTEM_UI_FLAG_LAYOUT_STABLE
+                    | View.SYSTEM_UI_FLAG_LAYOUT_HIDE_NAVIGATION
+                    | View.SYSTEM_UI_FLAG_LAYOUT_FULLSCREEN
+                    | View.SYSTEM_UI_FLAG_HIDE_NAVIGATION
+                    | View.SYSTEM_UI_FLAG_FULLSCREEN
+                    | View.SYSTEM_UI_FLAG_IMMERSIVE_STICKY);
+        }
+    }
+
+    @Override public void onWindowFocusChanged(boolean hasFocus) {
+        super.onWindowFocusChanged(hasFocus);
+        if (hasFocus) applyEdgeToEdge();
+    }
+
     @Override protected void onCreate(Bundle b) {
         super.onCreate(b);
+        applyEdgeToEdge();
         getWindow().addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON);
         if (Build.VERSION.SDK_INT >= 27) {
             setShowWhenLocked(true);
@@ -403,10 +458,18 @@ public class MainActivity extends Activity {
             if (w > 0 && h > 0) { applyWindowShape(w, h); updateBgMatrix(); }
         });
         root.setOnApplyWindowInsetsListener((v, insets) -> {
-            insetL = insets.getSystemWindowInsetLeft();
-            insetT = insets.getSystemWindowInsetTop();
-            insetR = insets.getSystemWindowInsetRight();
-            insetB = insets.getSystemWindowInsetBottom();
+            if (Build.VERSION.SDK_INT >= 30) {
+                android.graphics.Insets bars = insets.getInsets(
+                        WindowInsets.Type.systemBars()
+                                | WindowInsets.Type.displayCutout());
+                insetL = bars.left; insetT = bars.top;
+                insetR = bars.right; insetB = bars.bottom;
+            } else {
+                insetL = insets.getSystemWindowInsetLeft();
+                insetT = insets.getSystemWindowInsetTop();
+                insetR = insets.getSystemWindowInsetRight();
+                insetB = insets.getSystemWindowInsetBottom();
+            }
             if (Build.VERSION.SDK_INT >= 28 && insets.getDisplayCutout() != null) {
                 android.view.DisplayCutout cut = insets.getDisplayCutout();
                 insetL = Math.max(insetL, cut.getSafeInsetLeft());
@@ -445,8 +508,13 @@ public class MainActivity extends Activity {
         }
         int side = compactMode ? dp(10)
                 : (cover ? dp(14) : (w > dp(560) ? dp(56) : dp(20)));
-        int top = (compactMode ? dp(4) : (cover ? dp(6) : dp(14))) + insetT;
-        int bottom = (compactMode ? dp(6) : (cover ? dp(10) : dp(18))) + insetB;
+        // エッジツーエッジ: 背景は画面最下部まで伸ばし、操作部だけ
+        // ジェスチャーハンドルに被らないようインセット分（上限付き）避ける。
+        // 増えた高さは artWrap（weight=1）が吸収し、下段が下がって余白が増える。
+        int top = (compactMode ? dp(4) : (cover ? dp(8) : dp(14)))
+                + Math.min(insetT, dp(28));
+        int bottom = (compactMode ? dp(8) : (cover ? dp(16) : dp(20)))
+                + Math.min(insetB, compactMode ? dp(20) : dp(28));
         int left = side + insetL;
         int right = side + insetR;
         if (content.getPaddingLeft() != left || content.getPaddingTop() != top
@@ -459,11 +527,13 @@ public class MainActivity extends Activity {
             transportRow.setPadding(0, 0, camInset, 0);
             volumeRow.setPadding(0, 0, camInset, 0);
         }
-        // 設定シートも右下カメラ部を避ける
+        // 設定シートも右下カメラ部と下部ジェスチャー領域を避ける
         if (sheetContent != null) {
             int sheetRight = dp(18) + camInset;
-            if (sheetContent.getPaddingRight() != sheetRight) {
-                sheetContent.setPadding(dp(18), dp(4), sheetRight, dp(20));
+            int sheetBottom = dp(20) + Math.min(insetB, dp(28));
+            if (sheetContent.getPaddingRight() != sheetRight
+                    || sheetContent.getPaddingBottom() != sheetBottom) {
+                sheetContent.setPadding(dp(18), dp(4), sheetRight, sheetBottom);
             }
         }
         if (compactMode) applyCompactSizing(w, h);
@@ -1244,6 +1314,7 @@ public class MainActivity extends Activity {
 
     @Override protected void onResume() {
         super.onResume();
+        applyEdgeToEdge();
         resumed = true;
         foreground = true;
         applyAppearance();
