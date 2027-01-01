@@ -1216,10 +1216,16 @@ final class IslandView extends View {
     private final Object playPopKey = new Object();
     private final Object pressKey = new Object();
     private final Object appearKey = new Object();
-    // モーフィング中は展開サイズで測ってピルだけ描画で伸縮させる。
+    // 幅は常に展開サイズで測り、ピルだけ描画で伸縮させる。
     // 毎フレーム requestLayout すると親全体の再レイアウトと
     // オーバーレイの updateViewLayout（WindowManagerへのIPC）が走り、
     // アニメーションが追いつかずカクつくため。
+    // さらに、モーフ開始／終了で測り幅自体を変えると、オーバーレイ
+    // ウィンドウのフレームが左端基準でリサイズされ、中央寄せへ
+    // 戻る約300msの横スライドが出る（実機録画で確認: 縮小完了直後
+    // にピル中心が約244px左へ飛んでから戻っていた）。幅を固定す
+    // ればフレームは動かず、ピル中心は常にビュー中心に一致する。
+    // 高さだけは上端基準なのでモーフ前後で変えても横移動は出ない。
     private boolean measureExpanded = false;
     private float smallWpx = 0f, bigWpx = 0f, smallHpx = 0f, bigHpx = 0f;
     // ellipsize のキャッシュ（毎フレーム measureText しない）。
@@ -1470,7 +1476,9 @@ final class IslandView extends View {
         smallHpx = SMALL_H * dp; bigHpx = BIG_H * dp;
         float mf = measureExpanded ? 1f
                 : Math.max(0f, Math.min(1.05f, morphH));
-        float w = smallW + (bigW - smallW) * mf;
+        // 幅は常に展開幅で固定（上のコメント参照）。通常時も
+        // ウィンドウ／ビュー幅は変わらず、ピルだけ中央で伸縮する。
+        float w = bigW;
         float h = (SMALL_H + (BIG_H - SMALL_H) * mf) * dp;
         setMeasuredDimension(Math.round(w), Math.round(h));
     }

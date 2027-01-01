@@ -168,6 +168,9 @@ final class IslandController {
                 WindowManager.LayoutParams.WRAP_CONTENT,
                 windowType,
                 WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE
+                        // ピル外（固定幅フレームの左右）のタッチは
+                        // 背後のアプリへ通す
+                        | WindowManager.LayoutParams.FLAG_NOT_TOUCH_MODAL
                         | WindowManager.LayoutParams.FLAG_LAYOUT_IN_SCREEN
                         // ステータスバー／インカメ領域まで上げられるように
                         | WindowManager.LayoutParams.FLAG_LAYOUT_NO_LIMITS,
@@ -184,6 +187,9 @@ final class IslandController {
             islandLp.setFitInsetsSides(0);
         }
         islandLp.gravity = Gravity.TOP | Gravity.CENTER_HORIZONTAL;
+        // フレーム変更時のウィンドウアニメーションを切る
+        // （リサイズ時に中央へ戻る横スライドが出るのを防ぐ）
+        islandLp.windowAnimations = 0;
         applyIslandLayout();
         // ウィンドウを事前に追加しておき、表示切替は可視性だけで行う
         // （addView/removeViewの遅延で出現が遅れるのを避ける）
