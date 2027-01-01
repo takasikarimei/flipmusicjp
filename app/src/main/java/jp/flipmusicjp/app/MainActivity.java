@@ -167,6 +167,14 @@ public class MainActivity extends Activity {
     private GestureDetector gestureDetector;
     private long lastGestureSkipMs = 0;
     private float gestureVolAccum = 0f;
+    // スワイプ曲送りの方向（-1=次へ/左, +1=前へ/右）。
+    // 曲変更アニメーションをスワイプ方向に合わせるために使う。
+    private int pendingTrackDir = 0;
+    private long pendingTrackDirAtMs = 0L;
+    // アイランド適用済みオフセット（自動認識の1dp揺れ対策）
+    private int islandAppliedX = Integer.MIN_VALUE;
+    private int islandAppliedY = Integer.MIN_VALUE;
+    private boolean islandAppliedCover = false;
     private boolean wakeTouchSuppress = false; // 減光から起こした指では操作しない
     private String currentTitle = "", currentArtist = "", currentAlbum = "";
     // 歌詞シート（歌詞ボタンで開いたときだけ表示・取得する）
@@ -678,6 +686,17 @@ public class MainActivity extends Activity {
             @Override public void onInteract() {
                 handler.removeCallbacks(collapseIslandRunnable);
                 handler.postDelayed(collapseIslandRunnable, 3200);
+            }
+            @Override public void onSeek(long positionMs) {
+                if (controller == null) refreshController();
+                try {
+                    if (controller != null) {
+                        controller.getTransportControls()
+                                .seekTo(positionMs);
+                    }
+                } catch (Exception ignored) {}
+                handler.postDelayed(
+                        MainActivity.this::updateProgress, 250L);
             }
         });
         FrameLayout.LayoutParams islLp = new FrameLayout.LayoutParams(
@@ -2423,6 +2442,15 @@ public class MainActivity extends Activity {
             @Override public boolean onDoubleTap(MotionEvent e) {
                 if (!gestureAllowed()) return false;
                 haptic(artWrap);
+                // ダブルタップの波紋ポップ: ジャケットが沈んで跳ね戻り、
+                // 曲名も小さく弾む（再生/一時停止の合図）
+                if (bgView != null) {
+                    bgView.setScaleX(0.965f);
+                    bgView.setScaleY(0.965f);
+                    Springs.scale(bgView, 1f, 0.5f, 0.55f);
+                }
+                pop(title, 1.05f);
+                pop(transportRow, 0.94f);
                 cmd(1);
                 return true;
             }
@@ -2434,6 +2462,17 @@ public class MainActivity extends Activity {
                 float dy = e2.getY() - e1.getY();
                 // 縦方向が優勢なときだけ音量（横はフリックで曲送り）
                 if (Math.abs(dy) > Math.abs(dx) * 1.4f) {
+                    // 指の動きにジャケットがわずかに付いてくる
+                    // （離すとバネで戻る。音量オーバーレイも連動表示）
+                    if (bgView != null) {
+                        float ty = Math.max(-dp(26),
+                                Math.min(dp(26), dy * 0.12f));
+                        bgView.setTranslationY(ty);
+                        float sc = 1f + Math.min(0.03f,
+                                Math.abs(dy) / dp(900));
+                        bgView.setScaleX(sc);
+                        bgView.setScaleY(sc);
+                    }
                     gestureVolAccum += distanceY;
                     float step = dp(36);
                     while (gestureVolAccum > step) {
@@ -2460,6 +2499,12 @@ public class MainActivity extends Activity {
                 if (now - lastGestureSkipMs < 400) return true;
                 lastGestureSkipMs = now;
                 haptic(artWrap);
+                // スワイプ方向へジャケット・曲名が流れて消え、
+                // 新しい曲が反対側から滑り込んでくる（crossfadeTrack）
+                int dir = dx < 0 ? -1 : 1;
+                pendingTrackDir = dir;
+                pendingTrackDirAtMs = now;
+                slideOutForSkip(dir);
                 cmd(dx < 0 ? 2 : 0); // 左スワイプ=次の曲 / 右=前の曲
                 return true;
             }
@@ -2468,6 +2513,14 @@ public class MainActivity extends Activity {
             if (e.getPointerCount() > 1) return true; // 複数指は誤爆防止で無視
             if (e.getActionMasked() == MotionEvent.ACTION_DOWN) {
                 gestureVolAccum = 0f;
+            }
+            if ((e.getActionMasked() == MotionEvent.ACTION_UP
+                    || e.getActionMasked() == MotionEvent.ACTION_CANCEL)
+                    && bgView != null
+                    && bgView.getTranslationY() != 0f) {
+                // 縦スワイプ音量で付いてきたジャケットをバネで戻す
+                Springs.translationY(bgView, 0f, 0.55f, 0.68f);
+                Springs.scale(bgView, 1f, 0.55f, 0.68f);
             }
             return gestureDetector.onTouchEvent(e);
         });
@@ -4975,8 +5028,75 @@ public class MainActivity extends Activity {
         }
     }
 
+    /**
+     * スワイプ曲送りの送り出し: ジャケット・曲名・アーティストが
+     * スワイプ方向へ滑って薄くなり、新曲が反対側から入ってくる。
+     */
+    private void slideOutForSkip(int dir) {
+        if (aodDimmed) return;
+        float out = dir * dp(72);
+        if (bgView != null) {
+            Springs.translationX(bgView, out, 0.34f, 0.9f);
+            Springs.alpha(bgView, 0.35f, 0.34f, 1f, null);
+        }
+        if (title != null) {
+            Springs.translationX(title, out * 1.25f, 0.32f, 0.9f);
+            Springs.alpha(title, 0f, 0.3f, 1f, null);
+        }
+        if (artist != null) {
+            Springs.translationX(artist, out * 1.1f, 0.36f, 0.9f);
+            Springs.alpha(artist, 0f, 0.32f, 1f, null);
+        }
+        // 曲が変わらなかった場合（末尾等）に備えて少し待って戻す。
+        // 曲変更が来れば crossfadeTrack 側が位置を引き継ぐ。
+        handler.postDelayed(() -> {
+            if (pendingTrackDir != 0
+                    && SystemClock.uptimeMillis()
+                            - pendingTrackDirAtMs > 700L) {
+                pendingTrackDir = 0;
+                if (bgView != null) {
+                    Springs.translationX(bgView, 0f, 0.5f, 0.8f);
+                    Springs.alpha(bgView, 1f, 0.45f, 1f, null);
+                }
+                if (title != null) {
+                    Springs.translationX(title, 0f, 0.5f, 0.8f);
+                    Springs.alpha(title, 1f, 0.45f, 1f, null);
+                }
+                if (artist != null) {
+                    Springs.translationX(artist, 0f, 0.5f, 0.8f);
+                    Springs.alpha(artist, 1f, 0.45f, 1f, null);
+                }
+            }
+        }, 750L);
+    }
+
     /** 曲が変わったときの小さなクロスフェード（ジャケット＋曲名）。 */
     private void crossfadeTrack() {
+        // スワイプで変えたときは、送り出した方向と反対側から
+        // 新しいジャケット・曲名が滑り込んでくる
+        int dir = (pendingTrackDir != 0
+                && SystemClock.uptimeMillis() - pendingTrackDirAtMs < 1500L)
+                ? pendingTrackDir : 0;
+        pendingTrackDir = 0;
+        if (dir != 0 && !aodDimmed) {
+            float in = -dir * dp(72);
+            if (bgView != null) {
+                bgView.setTranslationX(in);
+                Springs.translationX(bgView, 0f, 0.55f, 0.78f);
+            }
+            if (title != null) {
+                title.setTranslationX(in * 1.25f);
+                Springs.translationX(title, 0f, 0.58f, 0.76f);
+            }
+            if (artist != null) {
+                artist.setTranslationX(in * 1.1f);
+                Springs.translationX(artist, 0f, 0.6f, 0.78f);
+            }
+        } else {
+            if (bgView != null) bgView.setTranslationX(0f);
+            if (title != null) title.setTranslationX(0f);
+            if (artist != null) artist.setTranslationX(0f);
+        }
         bgView.setAlpha(aodDimmed ? 1f : 0.45f);
         // 顔が沈まないよう上寄りを軸に、ほんの少しだけ寄って戻る
         bgView.setPivotX(bgView.getWidth() / 2f);
@@ -5060,6 +5180,7 @@ public class MainActivity extends Activity {
             if (dt > 0) pos += (long) (dt * s.getPlaybackSpeed());
         }
         if (pos < 0) pos = 0;
+        if (island != null) island.setProgress(pos, durationMs);
         if (lyricsOpen) updateLyricsPosition(pos);
         if (durationMs <= 0) {
             progress.setFraction(0f);
@@ -5148,16 +5269,37 @@ public class MainActivity extends Activity {
                 }
             }
         }
+        // 自動認識の再適用で1dpだけ揺れる場合は無視して固定する
+        // （島が若干動いて見える対策）
+        if (islandAppliedX != Integer.MIN_VALUE
+                && islandAppliedCover == cover
+                && Math.abs(offsetX - islandAppliedX) <= 1
+                && Math.abs(offsetY - islandAppliedY) <= 1) {
+            offsetX = islandAppliedX;
+            offsetY = islandAppliedY;
+        } else {
+            islandAppliedX = offsetX;
+            islandAppliedY = offsetY;
+            islandAppliedCover = cover;
+        }
         FrameLayout.LayoutParams lp =
                 (FrameLayout.LayoutParams) island.getLayoutParams();
         if (lp == null) return;
-        lp.gravity = Gravity.TOP | Gravity.CENTER_HORIZONTAL;
-        // 横ずれはmarginではなくtranslationで（中央寄せの計算に
-        // 引きずられず、指定dpぶん正確にずらすため）
-        lp.leftMargin = 0;
-        lp.topMargin = dp(8 + offsetY);
-        island.setLayoutParams(lp);
-        island.setTranslationX(dp(offsetX));
+        // 変化がないときは再レイアウトしない（フレーム再配置で
+        // 中心が数pxずれて見えるのを防ぐ）
+        int topMargin = dp(8 + offsetY);
+        if (lp.topMargin != topMargin || lp.leftMargin != 0
+                || lp.gravity != (Gravity.TOP
+                        | Gravity.CENTER_HORIZONTAL)) {
+            lp.gravity = Gravity.TOP | Gravity.CENTER_HORIZONTAL;
+            // 横ずれはmarginではなくtranslationで（中央寄せの計算に
+            // 引きずられず、指定dpぶん正確にずらすため）
+            lp.leftMargin = 0;
+            lp.topMargin = topMargin;
+            island.setLayoutParams(lp);
+        }
+        float tx = dp(offsetX);
+        if (island.getTranslationX() != tx) island.setTranslationX(tx);
     }
 
     /**

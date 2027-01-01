@@ -51,6 +51,11 @@ final class IslandController {
     private boolean islandAdded = false;
     private boolean islandShown = false;
     private int lastLpX = Integer.MIN_VALUE, lastLpY = Integer.MIN_VALUE;
+    // 適用済みオフセット（dp）。自動認識の再適用で1dpだけ
+    // 揺れる場合は無視して位置を固定する（若干動く対策）。
+    private int appliedOffsetX = Integer.MIN_VALUE;
+    private int appliedOffsetY = Integer.MIN_VALUE;
+    private boolean appliedCover = false;
     private boolean receiverRegistered = false;
     private boolean destroyed = false;
     private MediaController watched;
@@ -72,6 +77,12 @@ final class IslandController {
         @Override public void run() {
             if (destroyed) return;
             applyIslandLayout();
+            if (island != null && islandShown) {
+                MediaController mc = watched != null
+                        ? watched : MediaSessions.pick(context);
+                island.setProgress(MediaSessions.positionOf(mc),
+                        MediaSessions.durationOf(mc));
+            }
             updateVisibility();
             handler.postDelayed(this, 1500);
         }
@@ -153,6 +164,10 @@ final class IslandController {
                 // 操作中は自動収束を先延ばしする
                 handler.removeCallbacks(collapseRunnable);
                 handler.postDelayed(collapseRunnable, 3200);
+            }
+
+            @Override public void onSeek(long positionMs) {
+                MediaSessions.seekTo(context, positionMs);
             }
 
             @Override public void onOpenApp() {
@@ -272,6 +287,17 @@ final class IslandController {
                 }
             }
         }
+        if (appliedOffsetX != Integer.MIN_VALUE
+                && appliedCover == cover
+                && Math.abs(offsetX - appliedOffsetX) <= 1
+                && Math.abs(offsetY - appliedOffsetY) <= 1) {
+            offsetX = appliedOffsetX;
+            offsetY = appliedOffsetY;
+        } else {
+            appliedOffsetX = offsetX;
+            appliedOffsetY = offsetY;
+            appliedCover = cover;
+        }
         int nx = Math.round(offsetX * density);
         int ny = Math.round((8 + offsetY) * density);
         if (nx != lastLpX || ny != lastLpY) {
@@ -369,6 +395,8 @@ final class IslandController {
             island.setTrack(art,
                     title != null ? title : "",
                     artist != null ? artist : "", playing, accent);
+            island.setProgress(MediaSessions.positionOf(mc),
+                    MediaSessions.durationOf(mc));
         }
         boolean titleChanged = title != null && !title.equals(lastTitle)
                 && !lastTitle.isEmpty();

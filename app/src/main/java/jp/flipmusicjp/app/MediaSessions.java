@@ -87,6 +87,47 @@ final class MediaSessions {
         } catch (Exception ignored) {}
     }
 
+    /** 現在の再生位置ms（再生中は経過ぶんを足す）。不明なら0。 */
+    static long positionOf(MediaController mc) {
+        if (mc == null) return 0L;
+        try {
+            PlaybackState st = mc.getPlaybackState();
+            if (st == null) return 0L;
+            long pos = st.getPosition();
+            if (st.getState() == PlaybackState.STATE_PLAYING
+                    && st.getLastPositionUpdateTime() > 0) {
+                long dt = android.os.SystemClock.elapsedRealtime()
+                        - st.getLastPositionUpdateTime();
+                if (dt > 0) pos += (long) (dt * st.getPlaybackSpeed());
+            }
+            return Math.max(0L, pos);
+        } catch (Exception e) {
+            return 0L;
+        }
+    }
+
+    /** 総時間ms。不明なら0。 */
+    static long durationOf(MediaController mc) {
+        if (mc == null) return 0L;
+        try {
+            MediaMetadata m = mc.getMetadata();
+            if (m == null) return 0L;
+            return Math.max(0L,
+                    m.getLong(MediaMetadata.METADATA_KEY_DURATION));
+        } catch (Exception e) {
+            return 0L;
+        }
+    }
+
+    /** 再生位置を変更する（アイランドのシーク用）。 */
+    static void seekTo(Context c, long positionMs) {
+        MediaController mc = pick(c);
+        if (mc == null) return;
+        try {
+            mc.getTransportControls().seekTo(Math.max(0L, positionMs));
+        } catch (Exception ignored) {}
+    }
+
     static Bitmap artOf(MediaController mc) {
         if (mc == null) return null;
         try {

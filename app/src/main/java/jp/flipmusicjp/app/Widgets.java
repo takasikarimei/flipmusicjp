@@ -1187,6 +1187,8 @@ final class IslandView extends View {
         void onOpenApp();
         /** 操作があった（自動収束タイマーの延長用）。 */
         void onInteract();
+        /** 展開時のシークバーで再生位置を変更した。 */
+        void onSeek(long positionMs);
     }
 
     // 本家の比率に寄せた寸法（dp、uiScale適用前）
@@ -1194,7 +1196,7 @@ final class IslandView extends View {
     private static final float SMALL_W_PLAIN = 132f;
     private static final float SMALL_H = 37f;
     private static final float BIG_W = 352f;
-    private static final float BIG_H = 88f;
+    private static final float BIG_H = 108f;
     private static final float RADIUS_SMALL = 18.5f;
     private static final float RADIUS_BIG = 34f;
 
@@ -1206,6 +1208,16 @@ final class IslandView extends View {
     private boolean playing = false;
     private int accent = 0xFF8B9DFF;
     private float volumeFrac = -1f; // >=0 のとき音量バー表示
+    // 展開時のシーク（再生秒数調整）用
+    private long posBaseMs = 0L;      // setProgress時点の再生位置
+    private long posBaseAtMs = 0L;    // その時刻（uptimeMillis）
+    private long durationMs = 0L;
+    private boolean scrubbing = false;
+    private float scrubFrac = 0f;
+    private float seekPop = 1f;       // シークつまみの拡大
+    private final Object seekPopKey = new Object();
+    private float slideX = 0f;        // スワイプ曲送り時のコンテンツ横流れ
+    private final Object slideKey = new Object();
     // 幅・高さ別々のモーフ（0=小型 1=展開、オーバーシュートで1超えあり）。
     // morphは高さ側で、コンテンツのフェード進行に使う。
     private float morph = 0f;
@@ -1216,7 +1228,7 @@ final class IslandView extends View {
     private final Object playPopKey = new Object();
     private final Object pressKey = new Object();
     private final Object appearKey = new Object();
-    // 幅は常に展開サイズで測り、ピルだけ描画で伸縮させる。
+    // 幅・高さとも常に展開サイズで測り、ピルだけ描画で伸縮させる。
     // 毎フレーム requestLayout すると親全体の再レイアウトと
     // オーバーレイの updateViewLayout（WindowManagerへのIPC）が走り、
     // アニメーションが追いつかずカクつくため。
@@ -1225,8 +1237,10 @@ final class IslandView extends View {
     // 戻る約300msの横スライドが出る（実機録画で確認: 縮小完了直後
     // にピル中心が約244px左へ飛んでから戻っていた）。幅を固定す
     // ればフレームは動かず、ピル中心は常にビュー中心に一致する。
-    // 高さだけは上端基準なのでモーフ前後で変えても横移動は出ない。
-    private boolean measureExpanded = false;
+    // v5.2.26: 高さも固定する。モーフ開始／終了でフレーム高さが
+    // 変わると、One UI側のフレーム再配置で中心が数px横へずれて
+    // 見えることがあったため、フレーム自体を一切リサイズしない。
+    // ピル外（左右・下の帯）のタッチは消費しない。
     private float smallWpx = 0f, bigWpx = 0f, smallHpx = 0f, bigHpx = 0f;
     // ellipsize のキャッシュ（毎フレーム measureText しない）。
     // タイトル／アーティストが交互に来るため複数エントリ持つ。
@@ -1381,6 +1395,39 @@ final class IslandView extends View {
                     if (nv != playPop) { playPop = nv; invalidate(); }
                 }, null);
     }
+    /** 再生位置・総時間を反映する（展開時のシーク表示用）。 */
+    void setProgress(long positionMs, long durationMs) {
+        long nd = Math.max(0L, durationMs);
+        long np = Math.max(0L, positionMs);
+        if (nd > 0 && np > nd) np = nd;
+        boolean changed = nd != this.durationMs
+                || Math.abs(np - currentPosMs()) > 400L;
+        this.durationMs = nd;
+        posBaseMs = np;
+        posBaseAtMs = android.os.SystemClock.uptimeMillis();
+        if (changed && isExpanded()) invalidate();
+    }
+
+    /** 現在の再生位置（再生中は経過ぶんを足す。スクラブ中はその値）。 */
+    private long currentPosMs() {
+        if (scrubbing && durationMs > 0) {
+            return Math.round(durationMs * clamp01(scrubFrac));
+        }
+        long p = posBaseMs;
+        if (playing && posBaseAtMs > 0) {
+            p += android.os.SystemClock.uptimeMillis() - posBaseAtMs;
+        }
+        if (p < 0) p = 0;
+        if (durationMs > 0 && p > durationMs) p = durationMs;
+        return p;
+    }
+
+    private static String fmtTime(long ms) {
+        long sec = Math.max(0L, ms) / 1000L;
+        return String.format(java.util.Locale.JAPAN, "%d:%02d",
+                sec / 60, sec % 60);
+    }
+
     void setLevel(float v) {
         float nv = Math.max(0f, Math.min(1f, v));
         if (Math.abs(nv - level) > 0.05f) { level = nv; invalidate(); }
@@ -1426,16 +1473,11 @@ final class IslandView extends View {
     }
 
     private void animateMorph(float target) {
-        // 展開サイズで一度だけ測り直し、あとは描画だけで伸縮させる
-        // （毎フレームの再レイアウト／オーバーレイIPCがカクつきの主因）
-        if (!measureExpanded) {
-            measureExpanded = true;
-            requestLayout();
-        }
-        // 幅と高さを別々のバネで動かすと、閉じるとき幅だけ先に縮んで
-        // 横へシュッと動いて見える。進行度は1本のバネに統一し、
-        // 幅はその関数（少し先行）として導く。中心は常にピル中心＝
-        // カメラ位置に固定され、まっすぐ縮む。
+        // フレーム（測り寸法）は常に展開サイズで固定し、モーフ中も
+        // 前後でも一切リサイズしない。進行度は1本のバネだけで、
+        // 幅も高さも同じ進行度から導く（幅先行の曲線を使うと
+        // 閉じるとき横だけ先に縮んで横移動に見えるため廃止）。
+        // 中心は常にピル中心＝カメラ位置に固定され、まっすぐ伸縮する。
         Springs.cancel(morphWKey);
         boolean expanding = target > morphH;
         Springs.animate(morphHKey, morphH, target,
@@ -1446,21 +1488,10 @@ final class IslandView extends View {
                     if (Math.abs(nv - morphH) > 0.0004f) {
                         morphH = nv;
                         morph = morphH;
-                        float c = clamp01(morphH);
-                        // 幅はわずかに先行させるが、閉じるときも
-                        // 同じ曲線を逆向きにたどるだけにする
-                        morphW = morphH > 1f ? morphH
-                                : (float) Math.pow(c, 0.82);
+                        morphW = morphH;
                         invalidate();
                     }
-                },
-                () -> {
-                    if (target == 0f && measureExpanded) {
-                        measureExpanded = false;
-                        morphW = 0f;
-                        requestLayout();
-                    }
-                });
+                }, null);
     }
 
     @Override protected void onMeasure(int wSpec, int hSpec) {
@@ -1474,27 +1505,41 @@ final class IslandView extends View {
                 Math.min(BIG_W, maxW / dp * 0.92f) * dp);
         smallWpx = smallW; bigWpx = bigW;
         smallHpx = SMALL_H * dp; bigHpx = BIG_H * dp;
-        float mf = measureExpanded ? 1f
-                : Math.max(0f, Math.min(1.05f, morphH));
-        // 幅は常に展開幅で固定（上のコメント参照）。通常時も
-        // ウィンドウ／ビュー幅は変わらず、ピルだけ中央で伸縮する。
-        float w = bigW;
-        float h = (SMALL_H + (BIG_H - SMALL_H) * mf) * dp;
-        setMeasuredDimension(Math.round(w), Math.round(h));
+        // 幅・高さとも常に展開サイズで固定（上のコメント参照）。
+        // 通常時もウィンドウ／ビュー寸法は変わらず、ピルだけが
+        // 中央で伸縮するので、フレーム再配置による横ずれが出ない。
+        setMeasuredDimension(Math.round(bigW), Math.round(bigHpx));
     }
 
     /** 現在のピル矩形（モーフィング中はビューより小さい）。 */
     private RectF pillRect() {
-        float mw = Math.max(0f, Math.min(1f, morphW));
-        float mh = Math.max(0f, Math.min(1f, morphH));
+        float mw = Math.max(0f, Math.min(1.04f, morphW));
+        float mh = Math.max(0f, Math.min(1.04f, morphH));
         float pw = smallWpx > 0
                 ? smallWpx + (bigWpx - smallWpx) * mw : getWidth();
         float ph = smallHpx > 0
                 ? smallHpx + (bigHpx - smallHpx) * mh : getHeight();
         // 中心は常にビュー中心（＝配置側でカメラ中心へ合わせた位置）。
-        // 幅が変わっても中心は動かないので、縮小はまっすぐになる。
-        float centerX = getWidth() / 2f;
-        return new RectF(centerX - pw / 2f, 0f, centerX + pw / 2f, ph);
+        // 左右端は中心に対して対称な整数ピクセルへ丸める。
+        // 小数ピクセルの端はアンチエイリアスで1pxずつ這って見え、
+        // 静止時・モーフ時の「若干動く」感の一因になるため。
+        float centerX = Math.round(getWidth() / 2f);
+        float halfW = Math.round(pw / 2f);
+        return new RectF(centerX - halfW, 0f, centerX + halfW,
+                Math.round(ph));
+    }
+
+    /** シークバーの中心Y（ピル内座標、展開時のみ意味を持つ）。 */
+    private float seekBarY(float h, float dp) {
+        return h - 46f * dp;
+    }
+
+    /** シークバーの左右端（ピル内座標dp換算は呼び出し側）。 */
+    private float seekFracAt(float ex, float pillW, float dp) {
+        float x0 = 54f * dp;
+        float x1 = pillW - 54f * dp;
+        if (x1 <= x0) return 0f;
+        return clamp01((ex - x0) / (x1 - x0));
     }
 
     private void animatePress(float target) {
@@ -1516,16 +1561,66 @@ final class IslandView extends View {
         float ex = e.getX() - pill.left;
         float ey = e.getY() - pill.top;
         switch (e.getActionMasked()) {
-            case MotionEvent.ACTION_DOWN:
+            case MotionEvent.ACTION_DOWN: {
                 if (!pill.contains(e.getX(), e.getY())) return false;
                 downMs = e.getEventTime();
                 downX = ex;
+                float dp0 = getResources().getDisplayMetrics().density
+                        * uiScale;
+                // 展開時のシークバー付近を掴んだらスクラブ開始
+                if (isExpanded() && volumeFrac < 0f && durationMs > 0
+                        && Math.abs(ey - seekBarY(pill.height(), dp0))
+                                < 20f * dp0) {
+                    scrubbing = true;
+                    scrubFrac = seekFracAt(ex, pill.width(), dp0);
+                    Springs.animate(seekPopKey, seekPop, 1.6f, 0.3f, 0.6f,
+                            val -> { seekPop = val; invalidate(); }, null);
+                    if (listener != null) listener.onInteract();
+                    invalidate();
+                    return true;
+                }
                 animatePress(0.955f);
                 return true;
+            }
+            case MotionEvent.ACTION_MOVE:
+                if (scrubbing) {
+                    float dp0 = getResources().getDisplayMetrics().density
+                            * uiScale;
+                    scrubFrac = seekFracAt(ex, pill.width(), dp0);
+                    invalidate();
+                    return true;
+                }
+                return true;
             case MotionEvent.ACTION_CANCEL:
+                if (scrubbing) {
+                    scrubbing = false;
+                    Springs.animate(seekPopKey, seekPop, 1f, 0.35f, 0.7f,
+                            val -> { seekPop = val; invalidate(); }, null);
+                    invalidate();
+                }
                 animatePress(1f);
                 return true;
             case MotionEvent.ACTION_UP: {
+                if (scrubbing) {
+                    scrubbing = false;
+                    float dp0 = getResources().getDisplayMetrics().density
+                            * uiScale;
+                    scrubFrac = seekFracAt(ex, pill.width(), dp0);
+                    long target = Math.round(durationMs
+                            * clamp01(scrubFrac));
+                    // 表示を先に目標位置へ合わせ、実シークを送る
+                    posBaseMs = target;
+                    posBaseAtMs = android.os.SystemClock.uptimeMillis();
+                    Springs.animate(seekPopKey, seekPop, 1f, 0.4f, 0.55f,
+                            val -> { seekPop = val; invalidate(); }, null);
+                    if (listener != null) {
+                        listener.onInteract();
+                        listener.onSeek(target);
+                    }
+                    performClick();
+                    invalidate();
+                    return true;
+                }
                 animatePress(1f);
                 long dt = e.getEventTime() - downMs;
                 float w = pill.width();
@@ -1536,12 +1631,23 @@ final class IslandView extends View {
                     if (listener != null) listener.onOpenApp();
                 } else if (Math.abs(dx) > 44f * dp && dt < 450) {
                     // ピルを左右スワイプで曲送り（展開しなくても操作できる）
+                    // コンテンツがスワイプ方向へ流れて戻るアニメーション付き
+                    float dir = dx < 0 ? -1f : 1f;
+                    Springs.restart(slideKey, dir * 22f * dp, 0f,
+                            0.5f, 0.72f,
+                            val -> {
+                                float nv = Math.abs(val) < 0.3f ? 0f : val;
+                                if (nv != slideX) {
+                                    slideX = nv;
+                                    invalidate();
+                                }
+                            }, null);
                     if (listener != null) {
                         if (dx < 0) listener.onNext();
                         else listener.onPrev();
                     }
                     if (!isExpanded()) showEvent("", -1f);
-                } else if (isExpanded() && ey > pill.height() * 0.52f
+                } else if (isExpanded() && ey > pill.height() - 40f * dp
                         && Math.abs(ex - w / 2f) < 84f * dp) {
                     // 下段中央の操作ゾーン（各56dp）
                     float zoneX = ex - (w / 2f - 84f * dp);
@@ -1583,6 +1689,11 @@ final class IslandView extends View {
         Springs.cancel(playPopKey);
         Springs.cancel(pressKey);
         Springs.cancel(appearKey);
+        Springs.cancel(seekPopKey);
+        Springs.cancel(slideKey);
+        scrubbing = false;
+        seekPop = 1f;
+        slideX = 0f;
         thumbPop = 1f;
         playPop = 1f;
         pressScale = 1f;
@@ -1637,6 +1748,8 @@ final class IslandView extends View {
 
     private void drawContent(Canvas canvas, float w, float h,
                              float dp, float m) {
+        // スワイプ曲送り時はコンテンツ全体が方向へ流れて戻る
+        if (slideX != 0f) canvas.translate(slideX, 0f);
         // ジャケットと波形は小型→展開で位置・大きさが連続的に移る
         float thumb = (26f + 16f * m) * dp * thumbPop;
         float thumbX = (6f + 8f * m) * dp;
@@ -1691,7 +1804,7 @@ final class IslandView extends View {
             // 下段の音量バー（白）＋右端に％
             float barX = 18f * dp;
             float barW = w - 36f * dp - 44f * dp;
-            float barY = h - 27f * dp;
+            float barY = seekBarY(h, dp) - 3f * dp;
             paint.setColor(0x40FFFFFF);
             canvas.drawRoundRect(new RectF(barX, barY, barX + barW,
                     barY + 6f * dp), 3f * dp, 3f * dp, paint);
@@ -1718,10 +1831,50 @@ final class IslandView extends View {
             paint.setTextSize(13f * dp);
             canvas.drawText(ellipsize(sub, paint, textMaxW),
                     textX, topCy + 17f * dp, paint);
+            // シークバー（再生秒数調整）: 経過時間・バー・総時間。
+            // ドラッグ／タップで位置を変更できる（つまみは掴むと拡大）。
+            float sa = stage(m, 0.45f, 0.85f);
+            if (sa > 0.01f) {
+                float seekY = seekBarY(h, dp)
+                        + (1f - sa) * 5f * dp;
+                float x0 = 54f * dp;
+                float x1 = w - 54f * dp;
+                long pos = currentPosMs();
+                float frac = durationMs > 0
+                        ? clamp01((float) pos / (float) durationMs) : 0f;
+                paint.setTextSize(11f * dp);
+                paint.setColor(Appearance.withAlpha(Color.WHITE,
+                        Math.round(0xB3 * sa)));
+                paint.setTextAlign(Paint.Align.RIGHT);
+                canvas.drawText(fmtTime(pos), x0 - 8f * dp,
+                        seekY + 4f * dp, paint);
+                paint.setTextAlign(Paint.Align.LEFT);
+                canvas.drawText(durationMs > 0
+                                ? fmtTime(durationMs) : "--:--",
+                        x1 + 8f * dp, seekY + 4f * dp, paint);
+                float trackH = (scrubbing ? 6f : 4f) * dp;
+                paint.setColor(Appearance.withAlpha(Color.WHITE,
+                        Math.round(0x40 * sa)));
+                canvas.drawRoundRect(new RectF(x0, seekY - trackH / 2f,
+                        x1, seekY + trackH / 2f),
+                        trackH / 2f, trackH / 2f, paint);
+                paint.setColor(Appearance.withAlpha(Color.WHITE,
+                        Math.round(255f * sa)));
+                if (frac > 0f) {
+                    canvas.drawRoundRect(new RectF(x0,
+                            seekY - trackH / 2f,
+                            x0 + (x1 - x0) * frac,
+                            seekY + trackH / 2f),
+                            trackH / 2f, trackH / 2f, paint);
+                }
+                float thumbR = 6f * dp * seekPop;
+                canvas.drawCircle(x0 + (x1 - x0) * frac, seekY,
+                        thumbR, paint);
+            }
             // 下段中央: 円盤なしの前曲／再生・一時停止／次曲
             float ca = stage(m, 0.5f, 0.9f);
             if (ca > 0.01f) {
-                float btnCy = h - 24f * dp + (1f - ca) * 5f * dp;
+                float btnCy = h - 22f * dp + (1f - ca) * 5f * dp;
                 float grow = 0.82f + 0.18f * ca;
                 drawTransport(canvas, w / 2f - 56f * dp, btnCy,
                         9f * dp * grow, -1, ca);

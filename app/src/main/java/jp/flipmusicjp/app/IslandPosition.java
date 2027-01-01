@@ -162,6 +162,24 @@ final class IslandPosition {
                     && view.getWidth() > 0
                     && view.getWidth() < dm.widthPixels * 0.5f
                     && "RootInsets".equals(best.source);
+            // 安定化: 材料（WindowMetrics／Display.getCutout／
+            // RootInsets）が回ごとに切り替わると、矩形が数pxずれて
+            // アイランド位置が1dp単位で揺れることがある。保存済み
+            // 実測とほぼ同じなら保存済みを返し、位置を固定する。
+            Result prev = Prefs.loadDetectedCamera(c);
+            if (prev != null
+                    && prev.screenW == dm.widthPixels
+                    && prev.screenH == dm.heightPixels
+                    && Math.abs(prev.density - dm.density) < 0.01f
+                    && Math.abs(prev.rectPx.centerX()
+                            - r.rectPx.centerX()) <= 3f * dm.density
+                    && Math.abs(prev.rectPx.centerY()
+                            - r.rectPx.centerY()) <= 3f * dm.density
+                    && Math.abs(prev.rectPx.width()
+                            - r.rectPx.width()) <= 4f * dm.density) {
+                prev.source = "保存済み実測（" + prev.source + "）";
+                return prev;
+            }
             if (!smallView) Prefs.saveDetectedCamera(c, r);
             return r;
         }

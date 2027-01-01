@@ -128,12 +128,18 @@ final class Springs {
                 response, damping, view::setTranslationY, null);
     }
 
+    static void translationX(View view, float target,
+                             float response, float damping) {
+        animate(viewKeys(view)[4], view.getTranslationX(), target,
+                response, damping, view::setTranslationX, null);
+    }
+
     private static final Map<View, Object[]> VIEW_KEYS =
             new java.util.WeakHashMap<>();
     private static Object[] viewKeys(View v) {
         Object[] k = VIEW_KEYS.get(v);
         if (k == null) {
-            k = new Object[] {new Object(), new Object(), new Object(), new Object()};
+            k = new Object[] {new Object(), new Object(), new Object(), new Object(), new Object()};
             VIEW_KEYS.put(v, k);
         }
         return k;
