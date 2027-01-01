@@ -201,6 +201,7 @@ public class AutoShowService extends Service implements SensorEventListener {
     @Override public void onSensorChanged(SensorEvent event) {
         if (event.values != null && event.values.length > 0) {
             hingeAngle = event.values[0];
+            Displays.noteHingeAngle(hingeAngle);
         }
     }
 

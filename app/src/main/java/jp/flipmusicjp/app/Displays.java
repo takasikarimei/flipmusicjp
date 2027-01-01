@@ -2,62 +2,256 @@ package jp.flipmusicjp.app;
 
 import android.content.Context;
 import android.graphics.Point;
+import android.hardware.Sensor;
+import android.hardware.SensorEvent;
+import android.hardware.SensorEventListener;
+import android.hardware.SensorManager;
 import android.hardware.display.DisplayManager;
+import android.os.Build;
 import android.view.Display;
 
 /**
- * カバー画面（サブディスプレイ）が今アクティブかの判定（v5.2.7）。
+ * カバー画面（サブディスプレイ）が今アクティブかの判定。
  *
- * 閉じた状態ではメイン画面がOFF、カバー画面がONになる想定。
- * 保存済みcoverDisplayIdがON、またはデフォルト以外でカバー画面らしい
- * 小さい画面（ほぼ正方形〜横長、幅900px以下）がONで、かつ
- * メイン画面（デフォルト）がONでないとき、カバー画面アクティブとみなす。
- * 開いた状態（メインON）ではカバー画面が一覧に残っていてもfalse。
- * 判定できない場合はfalse（従来どおり表示）へ倒す。
+ * v5.2.7は「カバー画面ON かつ メイン画面OFF」を条件にしていたが、
+ * 実機（Galaxy Z Flip6）では閉じていてもアイランドが出てしまった。
+ * メイン画面がON扱いのまま残る／カバー画面が一覧に出ない等の
+ * One UI側の事情が考えられるため、v5.2.8では複数の材料を併用し、
+ * 「閉じている」と判断できる材料が1つでもあれば隠す側に倒す:
+ *
+ *  1. ヒンジ角度センサー（TYPE_HINGE_ANGLE）: 50度以下＝閉じている。
+ *     80度以上＝開いている（他の材料より優先して表示側）。
+ *  2. デフォルト以外でカバー画面らしい小さい画面（保存済み
+ *     displayId一致／名前にcover等／ほぼ正方形〜横長で幅900px以下）
+ *     がONなら、メイン画面の状態によらずカバー画面アクティブ。
+ *  3. デフォルト画面自体が小さいほぼ正方形（カバー画面が
+ *     デフォルトとして見えている場合）。
+ *  4. FlipMusic自身のウィンドウが前面で小さいほぼ正方形。
+ *
+ * 判定材料はdiagnostics()で設定の診断表示に出し、効かない場合に
+ * スクリーンショットで原因が分かるようにする。
  */
 final class Displays {
     private Displays() {}
 
+    /** ヒンジ角度（未取得はNaN）と取得時刻。 */
+    private static volatile float hingeAngle = Float.NaN;
+    private static volatile long hingeAtMs = 0L;
+    private static volatile boolean hingeSensorPresent = false;
+    private static volatile boolean hingeListening = false;
+
+    /** FlipMusic自身のウィンドウ寸法（前面時のみ有効）。 */
+    private static volatile int ownWindowW = 0;
+    private static volatile int ownWindowH = 0;
+    private static volatile long ownWindowAtMs = 0L;
+
+    /** 最後の判定理由（診断表示用）。 */
+    private static volatile String lastReason = "未判定";
+
+    private static final SensorEventListener HINGE_LISTENER =
+            new SensorEventListener() {
+                @Override public void onSensorChanged(SensorEvent e) {
+                    if (e.values != null && e.values.length > 0) {
+                        noteHingeAngle(e.values[0]);
+                    }
+                }
+                @Override public void onAccuracyChanged(
+                        Sensor sensor, int accuracy) {}
+            };
+
+    /** ヒンジ角度センサーの購読を開始する（何度呼んでもよい）。 */
+    static void ensureStarted(Context c) {
+        if (hingeListening || Build.VERSION.SDK_INT < 30) return;
+        try {
+            SensorManager sm = (SensorManager)
+                    c.getApplicationContext()
+                            .getSystemService(Context.SENSOR_SERVICE);
+            if (sm == null) return;
+            Sensor hinge = sm.getDefaultSensor(Sensor.TYPE_HINGE_ANGLE);
+            hingeSensorPresent = hinge != null;
+            if (hinge == null) return;
+            hingeListening = sm.registerListener(
+                    HINGE_LISTENER, hinge, SensorManager.SENSOR_DELAY_UI);
+        } catch (Exception ignored) {}
+    }
+
+    /** AutoShowService側で取得したヒンジ角度も共有する。 */
+    static void noteHingeAngle(float angle) {
+        hingeAngle = angle;
+        hingeAtMs = System.currentTimeMillis();
+        // 開閉が切り替わったらアイランド表示へ即時反映する
+        IslandController.refreshAll();
+    }
+
+    static float hingeAngle() { return hingeAngle; }
+
+    /** MainActivityが自分のウィンドウ寸法を記録する。 */
+    static void noteOwnWindow(int w, int h) {
+        if (w <= 0 || h <= 0) return;
+        ownWindowW = w;
+        ownWindowH = h;
+        ownWindowAtMs = System.currentTimeMillis();
+    }
+
+    /** 小さいほぼ正方形〜横長＝カバー画面らしい寸法か。 */
+    static boolean looksLikeCoverSize(int w, int h) {
+        return w > 0 && w <= 900 && h > 0 && h <= w * 1.4f;
+    }
+
     static boolean isCoverActive(Context c) {
+        ensureStarted(c);
+        float angle = hingeAngle;
+        if (!Float.isNaN(angle)) {
+            if (angle <= 50f) {
+                lastReason = "ヒンジ角度" + Math.round(angle) + "度（閉じている）";
+                return true;
+            }
+            if (angle >= 80f) {
+                lastReason = "ヒンジ角度" + Math.round(angle) + "度（開いている）";
+                return false;
+            }
+        }
         try {
             DisplayManager dm = (DisplayManager)
                     c.getSystemService(Context.DISPLAY_SERVICE);
-            if (dm == null) return false;
-            Display[] displays = dm.getDisplays();
-            if (displays == null || displays.length == 0) return false;
-            int savedId = Prefs.coverDisplayId(c);
-            boolean mainOn = false;
-            boolean coverOn = false;
-            Point size = new Point();
-            for (Display d : displays) {
-                boolean on;
-                try { on = d.getState() == Display.STATE_ON; }
-                catch (Exception e) { continue; }
-                if (!on) continue;
-                if (d.getDisplayId() == Display.DEFAULT_DISPLAY) {
-                    mainOn = true;
-                    continue;
-                }
-                if (savedId > 0 && d.getDisplayId() == savedId) {
-                    coverOn = true;
-                    continue;
-                }
-                try { d.getRealSize(size); } catch (Exception e) { continue; }
-                // カバー画面はほぼ正方形〜横長の小さい画面
-                // （Flip6: 720x748、Flip4以前: 512x260）
-                if (size.x > 0 && size.x <= 900 && size.y > 0
-                        && size.y <= size.x * 1.4f) {
-                    coverOn = true;
+            if (dm != null) {
+                Display[] displays = dm.getDisplays();
+                int savedId = Prefs.coverDisplayId(c);
+                Point size = new Point();
+                if (displays != null) {
+                    for (Display d : displays) {
+                        boolean on;
+                        try { on = d.getState() == Display.STATE_ON; }
+                        catch (Exception e) { continue; }
+                        if (!on) continue;
+                        try { d.getRealSize(size); }
+                        catch (Exception e) { size.set(0, 0); }
+                        if (d.getDisplayId() == Display.DEFAULT_DISPLAY) {
+                            // カバー画面がデフォルトとして見えている場合
+                            if (looksLikeCoverSize(size.x, size.y)) {
+                                lastReason = "デフォルト画面が小さい"
+                                        + size.x + "x" + size.y;
+                                return true;
+                            }
+                            continue;
+                        }
+                        if (savedId > 0 && d.getDisplayId() == savedId) {
+                            lastReason = "保存済みカバー画面id=" + savedId
+                                    + "がON";
+                            return true;
+                        }
+                        String name = "";
+                        try { name = d.getName(); } catch (Exception ignored) {}
+                        if (name != null) {
+                            String n = name.toLowerCase(java.util.Locale.US);
+                            if (n.contains("cover") || n.contains("sub")
+                                    || n.contains("secondary")) {
+                                lastReason = "カバー画面らしい名前「"
+                                        + name + "」がON";
+                                return true;
+                            }
+                        }
+                        if (looksLikeCoverSize(size.x, size.y)) {
+                            lastReason = "小さい画面id=" + d.getDisplayId()
+                                    + " " + size.x + "x" + size.y + "がON";
+                            return true;
+                        }
+                    }
                 }
             }
-            return coverOn && !mainOn;
-        } catch (Exception e) {
-            return false;
+        } catch (Exception ignored) {}
+        // 自分が前面で小さい画面に出ている＝カバー画面
+        if (MainActivity.isForeground()
+                && looksLikeCoverSize(ownWindowW, ownWindowH)
+                && System.currentTimeMillis() - ownWindowAtMs < 60_000L) {
+            lastReason = "自分のウィンドウが小さい"
+                    + ownWindowW + "x" + ownWindowH;
+            return true;
         }
+        lastReason = "閉じている材料なし";
+        return false;
     }
 
     /** 設定ONかつカバー画面アクティブならアイランドを隠すべき。 */
     static boolean islandHiddenOnCover(Context c) {
         return Prefs.islandHideOnCover(c) && isCoverActive(c);
+    }
+
+    /** 設定の診断表示用テキスト（判定材料と最終判定）。 */
+    static String diagnostics(Context c) {
+        ensureStarted(c);
+        boolean verdict = isCoverActive(c);
+        StringBuilder sb = new StringBuilder();
+        sb.append("カバー画面判定: ")
+                .append(verdict ? "カバー画面（アイランド非表示）"
+                        : "メイン画面（アイランド表示）")
+                .append(" / 理由: ").append(lastReason);
+        sb.append("\nヒンジ角度: ");
+        if (Build.VERSION.SDK_INT < 30) {
+            sb.append("非対応（Android 11未満）");
+        } else if (!hingeSensorPresent && !hingeListening) {
+            sb.append("センサーなし");
+        } else if (Float.isNaN(hingeAngle)) {
+            sb.append("未取得");
+        } else {
+            long ageSec = Math.max(0L,
+                    (System.currentTimeMillis() - hingeAtMs) / 1000L);
+            sb.append(Math.round(hingeAngle)).append("度（")
+                    .append(ageSec).append("秒前）");
+        }
+        int savedId = Prefs.coverDisplayId(c);
+        sb.append(" / 保存済みcoverDisplayId=")
+                .append(savedId >= 0 ? String.valueOf(savedId) : "なし");
+        sb.append("\n自分のウィンドウ: ");
+        if (ownWindowW > 0) {
+            sb.append(ownWindowW).append("x").append(ownWindowH)
+                    .append(MainActivity.isForeground() ? "（前面）" : "（背面）");
+        } else {
+            sb.append("未記録");
+        }
+        try {
+            DisplayManager dm = (DisplayManager)
+                    c.getSystemService(Context.DISPLAY_SERVICE);
+            Display[] displays = dm != null ? dm.getDisplays() : null;
+            sb.append("\nディスプレイ一覧:");
+            if (displays == null || displays.length == 0) {
+                sb.append(" なし");
+            } else {
+                Point size = new Point();
+                for (Display d : displays) {
+                    try { d.getRealSize(size); }
+                    catch (Exception e) { size.set(0, 0); }
+                    String state;
+                    try { state = stateName(d.getState()); }
+                    catch (Exception e) { state = "?"; }
+                    String name = "";
+                    try { name = d.getName(); } catch (Exception ignored) {}
+                    sb.append("\n  id=").append(d.getDisplayId())
+                            .append(d.getDisplayId()
+                                    == Display.DEFAULT_DISPLAY
+                                    ? "（デフォルト）" : "")
+                            .append(" ").append(size.x).append("x")
+                            .append(size.y)
+                            .append(" state=").append(state);
+                    if (name != null && !name.isEmpty()) {
+                        sb.append(" 名前=").append(name);
+                    }
+                }
+            }
+        } catch (Exception e) {
+            sb.append("\nディスプレイ一覧: 取得エラー");
+        }
+        return sb.toString();
+    }
+
+    private static String stateName(int state) {
+        switch (state) {
+            case Display.STATE_OFF: return "OFF";
+            case Display.STATE_ON: return "ON";
+            case Display.STATE_DOZE: return "DOZE";
+            case Display.STATE_DOZE_SUSPEND: return "DOZE_SUSPEND";
+            case Display.STATE_ON_SUSPEND: return "ON_SUSPEND";
+            default: return String.valueOf(state);
+        }
     }
 }

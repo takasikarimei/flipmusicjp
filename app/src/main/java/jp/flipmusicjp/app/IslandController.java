@@ -122,6 +122,7 @@ final class IslandController {
     }
 
     void start() {
+        Displays.ensureStarted(context);
         wm = (WindowManager) context.getSystemService(Context.WINDOW_SERVICE);
         island = new IslandView(context);
         island.setListener(new IslandView.Listener() {
@@ -227,6 +228,22 @@ final class IslandController {
         float density = dm.density;
         island.setUiScale(Prefs.islandScalePct(context, cover) / 100f);
         island.setCameraPill(!cover && Prefs.islandCameraPill(context));
+        // インカメ実寸が取れれば空白幅へ反映（取れなければ既定40dp）
+        try {
+            if (Build.VERSION.SDK_INT >= 28) {
+                android.view.WindowInsets wi = island.getRootWindowInsets();
+                if (wi != null && wi.getDisplayCutout() != null) {
+                    for (android.graphics.Rect r
+                            : wi.getDisplayCutout().getBoundingRects()) {
+                        if (r != null && r.width() > 0
+                                && r.top <= 80 * density) {
+                            island.setCameraBlankDp(r.width() / density);
+                            break;
+                        }
+                    }
+                }
+            }
+        } catch (Exception ignored) {}
         int nx = Math.round(Prefs.islandOffsetX(context, cover) * density);
         int ny = Math.round(
                 (8 + Prefs.islandOffsetY(context, cover)) * density);

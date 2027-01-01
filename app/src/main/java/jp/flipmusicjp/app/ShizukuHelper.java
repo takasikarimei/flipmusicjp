@@ -152,6 +152,7 @@ final class ShizukuHelper {
         if (diag != null && !diag.isEmpty()) {
             sb.append("\nディスプレイ診断: ").append(diag);
         }
+        sb.append("\n").append(Displays.diagnostics(c));
         return sb.toString();
     }
 

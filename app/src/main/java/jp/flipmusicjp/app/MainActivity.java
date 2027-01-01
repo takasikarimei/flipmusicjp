@@ -734,6 +734,7 @@ public class MainActivity extends Activity {
      */
     private void applyWindowShape(int w, int h) {
         lastW = w; lastH = h;
+        Displays.noteOwnWindow(w, h);
         float ratio = (float) w / (float) h;
         boolean cover = w <= dp(460) && ratio > 0.78f && ratio < 1.25f;
         if (cover != coverMode) {
@@ -2313,6 +2314,10 @@ public class MainActivity extends Activity {
                     toast(c ? "カバー画面ではアイランドを出しません"
                             : "カバー画面でもアイランドを出します");
                 });
+        TextView coverDiag = tv(Displays.diagnostics(this),
+                11, 0xA6FFFFFF, false);
+        coverDiag.setGravity(Gravity.LEFT);
+        sheetContent.addView(coverDiag);
         // ステータスバーのメディアチップ（Now Bar）とアイランドの重なり対策
         addToggle(sheetContent, "ステータスバーのメディア表示を隠す（Shizuku）",
                 Prefs.hideStatusMedia(this), c -> {
@@ -2618,6 +2623,7 @@ public class MainActivity extends Activity {
         applyEdgeToEdge();
         resumed = true;
         foreground = true;
+        Displays.ensureStarted(this);
         IslandController.refreshAll();
         settingsOpen = sheet != null
                 && sheet.getVisibility() == View.VISIBLE;
@@ -2983,9 +2989,14 @@ public class MainActivity extends Activity {
      * アイランド位置・サイズを画面ごとに保存するための判定。
      */
     private boolean isCoverScreen() {
+        // 自分のウィンドウが小さいほぼ正方形ならカバー画面。
+        // ヒンジ角度等による判定（Displays）でも閉じていればカバー画面。
+        if (Displays.looksLikeCoverSize(lastW, lastH)) return true;
         android.util.DisplayMetrics dm = getResources().getDisplayMetrics();
-        int w = dm.widthPixels, h = dm.heightPixels;
-        return w > 0 && w <= 900 && h <= w * 1.35f;
+        if (Displays.looksLikeCoverSize(dm.widthPixels, dm.heightPixels)) {
+            return true;
+        }
+        return Displays.isCoverActive(this);
     }
 
     /** 保存済みのアイランド位置・サイズをアプリ内アイランドへ反映。 */
@@ -2994,6 +3005,11 @@ public class MainActivity extends Activity {
         boolean cover = isCoverScreen();
         island.setUiScale(Prefs.islandScalePct(this, cover) / 100f);
         island.setCameraPill(!cover && Prefs.islandCameraPill(this));
+        android.graphics.Rect camRect = detectCameraRect();
+        if (camRect != null) {
+            island.setCameraBlankDp(camRect.width()
+                    / getResources().getDisplayMetrics().density);
+        }
         FrameLayout.LayoutParams lp =
                 (FrameLayout.LayoutParams) island.getLayoutParams();
         if (lp == null) return;
@@ -3671,7 +3687,8 @@ public class MainActivity extends Activity {
         if (aodOverlay != null) aodOverlay.setVisibility(View.GONE);
         visualizer.setDimmed(false);
         if (resumed) registerAccel();
-        if (island != null && Prefs.islandMode(this) != 0) {
+        if (island != null && Prefs.islandMode(this) != 0
+                && !Displays.islandHiddenOnCover(this)) {
             island.setVisibility(View.VISIBLE);
         }
         if (playBtn != null) playBtn.setMorphEnabled(true);
