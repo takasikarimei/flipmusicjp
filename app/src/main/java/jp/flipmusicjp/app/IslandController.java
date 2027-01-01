@@ -224,8 +224,10 @@ final class IslandController {
         android.util.DisplayMetrics dm =
                 context.getResources().getDisplayMetrics();
         boolean cover = Displays.isCoverActive(context)
-                || (dm.widthPixels > 0 && dm.widthPixels <= 900
-                && dm.heightPixels <= dm.widthPixels * 1.35f);
+                || (dm.widthPixels > 0
+                && dm.widthPixels <= Prefs.coverDetectMaxWidthPx(context)
+                && dm.heightPixels <= dm.widthPixels
+                        * ((Prefs.coverDetectRatioPct(context) - 5) / 100f));
         float density = dm.density;
         island.setUiScale(Prefs.islandScalePct(context, cover) / 100f);
         island.setCameraPill(!cover && Prefs.islandCameraPill(context));

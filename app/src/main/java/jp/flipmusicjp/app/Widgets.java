@@ -477,7 +477,7 @@ final class TransportButton extends View {
                 return;
             }
             // バネ物理: 途中切り返しでも速度を引き継いで自然に反転する
-            Springs.animate(morphKey, morph, target, 0.32f, 0.72f,
+            Springs.animate(morphKey, morph, target, 0.28f, 0.68f,
                     val -> {
                         morph = Math.max(-0.12f, Math.min(1.12f, val));
                         invalidate();
@@ -501,7 +501,7 @@ final class TransportButton extends View {
                 invalidate();
                 // リキッドはたわむように約0.96まで、入りは速く
                 float downScale = glassStyle == Glass.MODE_LIQUID ? 0.92f : 0.90f;
-                Springs.scale(this, downScale, 0.22f, 0.9f);
+                Springs.scale(this, downScale, 0.16f, 0.9f);
                 break;
             case MotionEvent.ACTION_MOVE:
                 if (pressedVisual && glassStyle == Glass.MODE_LIQUID) {
@@ -838,7 +838,9 @@ final class GlassButton extends View {
 final class VolumeOverlayView extends View {
     private final Paint paint = new Paint(Paint.ANTI_ALIAS_FLAG);
     private int accent = Color.WHITE;
-    private float fraction = 0f; // 0..1
+    private float fraction = 0f; // 目標値 0..1
+    private float displayFraction = 0f; // バネで追う表示値
+    private final Object fractionKey = new Object();
     private GlassBackdrop backdrop;
     private int glassStyle = Glass.MODE_GLASS;
 
@@ -858,7 +860,13 @@ final class VolumeOverlayView extends View {
 
     void setFraction(float f) {
         fraction = Math.max(0f, Math.min(1f, f));
-        invalidate();
+        // バーと％がバネで滑らかに追う（連打でも速度を引き継ぐ）
+        Springs.animate(fractionKey, displayFraction, fraction,
+                0.32f, 0.82f,
+                val -> {
+                    displayFraction = Math.max(0f, Math.min(1f, val));
+                    invalidate();
+                }, null);
     }
 
     @Override protected void onDraw(Canvas canvas) {
@@ -883,7 +891,7 @@ final class VolumeOverlayView extends View {
         }
         float cx = w / 2f;
         // パーセント（上部）
-        int pct = Math.round(fraction * 100f);
+        int pct = Math.round(displayFraction * 100f);
         paint.setColor(Color.WHITE);
         paint.setTextAlign(Paint.Align.CENTER);
         paint.setFakeBoldText(true);
@@ -900,8 +908,8 @@ final class VolumeOverlayView extends View {
             RectF track = new RectF(cx - barW / 2f, barTop, cx + barW / 2f, barBottom);
             paint.setColor(0x40FFFFFF);
             canvas.drawRoundRect(track, barW / 2f, barW / 2f, paint);
-            float fillTop = barBottom - (barBottom - barTop) * fraction;
-            if (fraction > 0f) {
+            float fillTop = barBottom - (barBottom - barTop) * displayFraction;
+            if (displayFraction > 0f) {
                 RectF fill = new RectF(cx - barW / 2f, fillTop,
                         cx + barW / 2f, barBottom);
                 paint.setColor(accent);
@@ -1158,8 +1166,18 @@ final class LiquidTextButton extends Button {
 
 /**
  * ダイナミックアイランド風の黒ピル表示（アプリ内／オーバーレイ共用）。
- * 通常は小さく、イベントでモーフィング拡大し数秒で収束する。
- * タップで展開/収縮、展開時は再生/一時停止・次曲の簡易操作。
+ * v5.2.20でiPhone本家の音楽表示へできる限り寄せた（独自実装。
+ * Appleの商標・素材・アイコンは使わない）:
+ * - 純黒・縁取りなし・影なしでカメラ／ベゼルと一体化させる
+ * - 通常時（コンパクト）は左ジャケット・右波形だけ（曲名は出さない）
+ * - 展開時は上段にジャケット＋タイトル／アーティスト＋波形、
+ *   下段中央に円盤なしの前曲／再生・一時停止／次曲
+ * - 幅と高さで別々のバネを使い、角丸も段階的に開くモーフィング
+ * - コンテンツはコンパクト→展開の順にクロスフェード＋スライド
+ * - 押下でわずかに縮み、離すとゼリー状に戻る。出現時は
+ *   カメラ位置から生えるように拡大する
+ * タップで展開/収縮、左右スワイプで曲送り、長押し／ダブルタップで
+ * アプリを開く。
  */
 final class IslandView extends View {
     interface Listener {
@@ -1171,6 +1189,15 @@ final class IslandView extends View {
         void onInteract();
     }
 
+    // 本家の比率に寄せた寸法（dp、uiScale適用前）
+    private static final float SMALL_W_CAMERA = 126f;
+    private static final float SMALL_W_PLAIN = 132f;
+    private static final float SMALL_H = 37f;
+    private static final float BIG_W = 352f;
+    private static final float BIG_H = 88f;
+    private static final float RADIUS_SMALL = 18.5f;
+    private static final float RADIUS_BIG = 34f;
+
     private final Paint paint = new Paint(Paint.ANTI_ALIAS_FLAG);
     private Listener listener;
     private Bitmap art;
@@ -1179,22 +1206,56 @@ final class IslandView extends View {
     private boolean playing = false;
     private int accent = 0xFF8B9DFF;
     private float volumeFrac = -1f; // >=0 のとき音量バー表示
-    private float morph = 0f; // 0=小型 1=展開（オーバーシュートで1超えあり）
-    private final Object morphKey = new Object();
+    // 幅・高さ別々のモーフ（0=小型 1=展開、オーバーシュートで1超えあり）。
+    // morphは高さ側で、コンテンツのフェード進行に使う。
+    private float morph = 0f;
+    private float morphW = 0f, morphH = 0f;
+    private final Object morphWKey = new Object();
+    private final Object morphHKey = new Object();
     private final Object thumbPopKey = new Object();
     private final Object playPopKey = new Object();
+    private final Object pressKey = new Object();
+    private final Object appearKey = new Object();
     // モーフィング中は展開サイズで測ってピルだけ描画で伸縮させる。
     // 毎フレーム requestLayout すると親全体の再レイアウトと
     // オーバーレイの updateViewLayout（WindowManagerへのIPC）が走り、
     // アニメーションが追いつかずカクつくため。
     private boolean measureExpanded = false;
     private float smallWpx = 0f, bigWpx = 0f, smallHpx = 0f, bigHpx = 0f;
-    // ellipsize のキャッシュ（毎フレーム measureText しない）
-    private String ellCacheIn, ellCacheOut;
-    private float ellCacheW = -1f, ellCacheSize = -1f;
+    // ellipsize のキャッシュ（毎フレーム measureText しない）。
+    // タイトル／アーティストが交互に来るため複数エントリ持つ。
+    private final String[] ellIn = new String[8];
+    private final String[] ellOut = new String[8];
+    private final float[] ellW = new float[8];
+    private final float[] ellSize = new float[8];
+    private int ellNext = 0;
     private float thumbPop = 1f; // 曲変更時のジャケットの小さなポップ
     private float playPop = 1f; // 再生/一時停止切替時のアイコンのポップ
+    private float pressScale = 1f; // 押下時の沈み込み
+    private float appear = 0f; // 出現モーフ（カメラから生える拡大）
     private float level = 0f;
+    private boolean waveLoopRunning = false;
+    private long lastWaveFrameMs = 0L;
+    private final android.view.Choreographer.FrameCallback waveFrame =
+            frameTimeNs -> {
+                waveLoopRunning = false;
+                if (getVisibility() == VISIBLE && playing) {
+                    long now = android.os.SystemClock.uptimeMillis();
+                    if (now - lastWaveFrameMs >= 33L) {
+                        lastWaveFrameMs = now;
+                        invalidate();
+                    }
+                    startWaveLoop();
+                }
+            };
+
+    /** 再生中だけ波形を自前でアニメーションさせる（約30fps）。 */
+    private void startWaveLoop() {
+        if (waveLoopRunning) return;
+        waveLoopRunning = true;
+        android.view.Choreographer.getInstance()
+                .postFrameCallback(waveFrame);
+    }
     private float uiScale = 1f; // サイズ調節（0.4〜1.4）
     private boolean cameraPill = false; // インカメ位置: 通常時は小さく一体化
     private float cameraBlankDp = 40f; // インカメ部分の黒い空白の幅（dp）
@@ -1220,7 +1281,7 @@ final class IslandView extends View {
 
     /** インカメの実寸（dp）から空白幅を設定する。コンテンツはここを避ける。 */
     void setCameraBlankDp(float widthDp) {
-        float nw = Math.max(28f, Math.min(64f, widthDp + 12f));
+        float nw = Math.max(24f, Math.min(48f, widthDp + 6f));
         if (Math.abs(nw - cameraBlankDp) > 0.5f) {
             cameraBlankDp = nw;
             invalidate();
@@ -1261,22 +1322,28 @@ final class IslandView extends View {
         this.artist = na;
         this.playing = playing;
         this.accent = accent;
+        if (playing && getVisibility() == VISIBLE) startWaveLoop();
         invalidate();
     }
 
     void setPlaying(boolean p) {
-        if (playing != p) { playing = p; popPlay(); invalidate(); }
+        if (playing != p) {
+            playing = p;
+            popPlay();
+            if (p && getVisibility() == VISIBLE) startWaveLoop();
+            invalidate();
+        }
     }
 
     private void popThumb() {
-        thumbPop = 0.58f;
-        Springs.animate(thumbPopKey, thumbPop, 1f, 0.5f, 0.52f,
+        thumbPop = 0.62f;
+        Springs.animate(thumbPopKey, thumbPop, 1f, 0.5f, 0.55f,
                 val -> { thumbPop = val; invalidate(); }, null);
     }
 
     private void popPlay() {
-        playPop = 0.52f;
-        Springs.animate(playPopKey, playPop, 1f, 0.45f, 0.5f,
+        playPop = 0.55f;
+        Springs.animate(playPopKey, playPop, 1f, 0.42f, 0.52f,
                 val -> { playPop = val; invalidate(); }, null);
     }
     void setLevel(float v) {
@@ -1284,6 +1351,19 @@ final class IslandView extends View {
         if (Math.abs(nv - level) > 0.05f) { level = nv; invalidate(); }
     }
     boolean isExpanded() { return morph > 0.5f; }
+
+    @Override protected void onVisibilityChanged(View changedView,
+                                                 int visibility) {
+        super.onVisibilityChanged(changedView, visibility);
+        if (visibility == VISIBLE) {
+            if (playing) startWaveLoop();
+            // カメラ位置から生えるように拡大して現れる
+            Springs.animate(appearKey, appear, 1f, 0.45f, 0.72f,
+                    val -> { appear = val; invalidate(); }, null);
+        } else {
+            appear = 0f;
+        }
+    }
 
     /** イベント表示（曲変更・音量等）で拡大する。 */
     void showEvent(String text, float volFrac) {
@@ -1311,12 +1391,20 @@ final class IslandView extends View {
             measureExpanded = true;
             requestLayout();
         }
-        // バネ物理モーフィング: 開閉の切り返しでも速度を引き継ぎ、
-        // iOSの島のように液体らしく伸縮して収まる
-        Springs.animate(morphKey, morph, target,
-                target > morph ? 0.48f : 0.42f, 0.72f,
+        // 幅が先に伸び、高さがわずかに遅れて追う液体らしいモーフ。
+        // 開閉の切り返しでも現在位置・速度を引き継ぐ。
+        boolean expanding = target > morphH;
+        Springs.animate(morphWKey, morphW, target,
+                expanding ? 0.42f : 0.38f, expanding ? 0.78f : 0.85f,
                 val -> {
-                    morph = Math.max(-0.06f, Math.min(1.1f, val));
+                    morphW = Math.max(-0.05f, Math.min(1.08f, val));
+                    invalidate();
+                }, null);
+        Springs.animate(morphHKey, morphH, target,
+                expanding ? 0.50f : 0.44f, expanding ? 0.82f : 0.88f,
+                val -> {
+                    morphH = Math.max(-0.05f, Math.min(1.08f, val));
+                    morph = morphH;
                     invalidate();
                 },
                 () -> {
@@ -1330,32 +1418,38 @@ final class IslandView extends View {
     @Override protected void onMeasure(int wSpec, int hSpec) {
         float dp = getResources().getDisplayMetrics().density * uiScale;
         int maxW = MeasureSpec.getSize(wSpec);
-        // インカメ位置では通常時をカメラを覆う程度の小さいピルにし、
-        // イベント時だけ大きくモーフィング拡大する
-        float smallW = Math.min(maxW, (cameraPill ? 118f : 168f) * dp);
-        // 展開時もステータスアイコン（右）と時刻（左）に重なりにくい幅へ
-        // 制限する（v5.2.5。インカメ位置では特に狭める）
+        float smallW = Math.min(maxW,
+                (cameraPill ? SMALL_W_CAMERA : SMALL_W_PLAIN) * dp);
+        // 展開時は画面幅いっぱい近くまで広げる（本家は時刻・
+        // ステータスアイコン側へも張り出す）。左右に余白は残す。
         float bigW = Math.min(maxW,
-                Math.min(cameraPill ? 264f : 320f, maxW / dp * 0.80f) * dp);
-        float smallH = cameraPill ? 32f : 38f;
+                Math.min(BIG_W, maxW / dp * 0.92f) * dp);
         smallWpx = smallW; bigWpx = bigW;
-        smallHpx = smallH * dp; bigHpx = 68f * dp;
+        smallHpx = SMALL_H * dp; bigHpx = BIG_H * dp;
         float mf = measureExpanded ? 1f
-                : Math.max(0f, Math.min(1.05f, morph));
+                : Math.max(0f, Math.min(1.05f, morphH));
         float w = smallW + (bigW - smallW) * mf;
-        float h = (smallH + (68f - smallH) * mf) * dp;
+        float h = (SMALL_H + (BIG_H - SMALL_H) * mf) * dp;
         setMeasuredDimension(Math.round(w), Math.round(h));
     }
 
     /** 現在のピル矩形（モーフィング中はビューより小さい）。 */
     private RectF pillRect() {
-        float mf = Math.max(0f, Math.min(1f, morph));
+        float mw = Math.max(0f, Math.min(1f, morphW));
+        float mh = Math.max(0f, Math.min(1f, morphH));
         float pw = smallWpx > 0
-                ? smallWpx + (bigWpx - smallWpx) * mf : getWidth();
+                ? smallWpx + (bigWpx - smallWpx) * mw : getWidth();
         float ph = smallHpx > 0
-                ? smallHpx + (bigHpx - smallHpx) * mf : getHeight();
+                ? smallHpx + (bigHpx - smallHpx) * mh : getHeight();
         float left = (getWidth() - pw) / 2f;
         return new RectF(left, 0f, left + pw, ph);
+    }
+
+    private void animatePress(float target) {
+        Springs.animate(pressKey, pressScale, target,
+                target < 1f ? 0.18f : 0.38f,
+                target < 1f ? 0.9f : 0.6f,
+                val -> { pressScale = val; invalidate(); }, null);
     }
 
     @Override public boolean onTouchEvent(MotionEvent e) {
@@ -1367,8 +1461,13 @@ final class IslandView extends View {
                 if (!pill.contains(e.getX(), e.getY())) return false;
                 downMs = e.getEventTime();
                 downX = ex;
+                animatePress(0.955f);
+                return true;
+            case MotionEvent.ACTION_CANCEL:
+                animatePress(1f);
                 return true;
             case MotionEvent.ACTION_UP: {
+                animatePress(1f);
                 long dt = e.getEventTime() - downMs;
                 float w = pill.width();
                 float dp = getResources().getDisplayMetrics().density * uiScale;
@@ -1383,23 +1482,13 @@ final class IslandView extends View {
                         else listener.onPrev();
                     }
                     if (!isExpanded()) showEvent("", -1f);
-                } else if (isExpanded() && cameraPill
-                        && ey > pill.height() * 0.5f
-                        && Math.abs(ex - w / 2f) < 72f * dp) {
-                    // インカメ配置: 下段中央の操作ゾーン（各48dp）
-                    float zoneX = ex - (w / 2f - 72f * dp);
+                } else if (isExpanded() && ey > pill.height() * 0.52f
+                        && Math.abs(ex - w / 2f) < 84f * dp) {
+                    // 下段中央の操作ゾーン（各56dp）
+                    float zoneX = ex - (w / 2f - 84f * dp);
                     if (listener != null) {
-                        if (zoneX < 48f * dp) listener.onPrev();
-                        else if (zoneX < 96f * dp) listener.onPlayPause();
-                        else listener.onNext();
-                    }
-                } else if (isExpanded() && !cameraPill
-                        && ex > w - 144f * dp) {
-                    // 右側の操作ゾーン: 前曲／再生・一時停止／次曲（各48dp）
-                    float zoneX = ex - (w - 144f * dp);
-                    if (listener != null) {
-                        if (zoneX < 48f * dp) listener.onPrev();
-                        else if (zoneX < 96f * dp) listener.onPlayPause();
+                        if (zoneX < 56f * dp) listener.onPrev();
+                        else if (zoneX < 112f * dp) listener.onPlayPause();
                         else listener.onNext();
                     }
                 } else if (e.getEventTime() - lastTapMs < 340) {
@@ -1426,322 +1515,209 @@ final class IslandView extends View {
         return true;
     }
 
+    private static float clamp01(float v) {
+        return Math.max(0f, Math.min(1f, v));
+    }
+
+    /** a..b の範囲で 0→1 になる滑らかな進行度。 */
+    private static float stage(float m, float a, float b) {
+        float t = clamp01((m - a) / (b - a));
+        return t * t * (3f - 2f * t);
+    }
+
     @Override protected void onDraw(Canvas canvas) {
         super.onDraw(canvas);
         if (getWidth() <= 0 || getHeight() <= 0) return;
-        // ビューは展開サイズのまま、ピルだけ morph で伸縮させる
+        // ビューは展開サイズのまま、ピルだけモーフで伸縮させる
         RectF pill = pillRect();
         canvas.translate(pill.left, pill.top);
         float w = pill.width(), h = pill.height();
         float dp = getResources().getDisplayMetrics().density * uiScale;
-        float m = Math.min(1f, morph);
-        // モーフィングのオーバーシュートでピル全体が液体らしく伸縮する
-        float over = Math.max(0f, morph - 1f);
-        if (over > 0.001f) {
-            canvas.scale(1f + over * 0.55f, 1f + over * 0.35f,
-                    w / 2f, h / 2f);
-        }
-        RectF b = new RectF(1f * dp, 1f * dp, w - 1f * dp, h - 1f * dp);
-        float radius = h / 2f;
-        // 接触影＋黒ピル＋縁ハイライト
+        float m = clamp01(morphH);
+        // 出現モーフ＋押下の沈み込み＋オーバーシュートの伸縮
+        float over = Math.max(0f, morphW - 1f);
+        float ap = clamp01(appear);
+        float sx = (0.55f + 0.45f * ap) * pressScale * (1f + over * 0.5f);
+        float sy = (0.8f + 0.2f * ap) * pressScale
+                * (1f + Math.max(0f, morphH - 1f) * 0.35f);
+        canvas.scale(sx, sy, w / 2f, h / 2f);
+        // 純黒・縁取りなし・影なし（カメラ／ベゼルと一体化させる）。
+        // 角丸は小型のカプセルから展開時の大きな角丸へ段階的に開く。
+        float radius = Math.min(h / 2f,
+                (RADIUS_SMALL + (RADIUS_BIG - RADIUS_SMALL) * m) * dp);
+        RectF b = new RectF(0f, 0f, w, h);
         paint.setStyle(Paint.Style.FILL);
         paint.setShader(null);
-        paint.setColor(0x40000000);
-        canvas.save();
-        canvas.translate(0, 2f * dp);
+        paint.setAlpha(255);
+        paint.setColor(0xFF000000);
         canvas.drawPath(Glass.shapePath(b, radius), paint);
-        canvas.restore();
-        paint.setColor(0xF2050508);
-        canvas.drawPath(Glass.shapePath(b, radius), paint);
-        paint.setStyle(Paint.Style.STROKE);
-        paint.setStrokeWidth(Math.max(1f, dp));
-        paint.setShader(new LinearGradient(b.left, b.top, b.right, b.bottom,
-                new int[]{0x73FFFFFF, 0x1FFFFFFF, 0x40000000},
-                new float[]{0f, 0.5f, 1f}, Shader.TileMode.CLAMP));
-        RectF rim = new RectF(b);
-        rim.inset(0.7f * dp, 0.7f * dp);
-        canvas.drawPath(Glass.shapePath(rim, radius), paint);
-        paint.setShader(null);
-        paint.setStyle(Paint.Style.FILL);
 
-        float cy = h / 2f;
-        // コンテンツ（ジャケット・文字・波形・ボタン）はピル輪郭の
-        // 内側へ必ずクリッピングする（モーフィング中もはみ出さない）
+        // コンテンツはピル輪郭の内側へ必ずクリッピングする
         canvas.save();
         canvas.clipPath(Glass.shapePath(b, radius));
-        if (cameraPill) {
-            drawCameraLayout(canvas, w, h, dp, m);
-            canvas.restore();
-            return;
-        }
-        // ミニジャケット
-        float thumb = (cameraPill ? 20f + 20f * m : 24f + 12f * m) * dp * thumbPop;
-        float tx = 9f * dp;
-        RectF thumbRect = new RectF(tx, cy - thumb / 2f, tx + thumb, cy + thumb / 2f);
-        if (art != null && !art.isRecycled()) {
-            canvas.save();
-            Path clip = new Path();
-            clip.addRoundRect(thumbRect, 7f * dp, 7f * dp, Path.Direction.CW);
-            canvas.clipPath(clip);
-            paint.setFilterBitmap(true);
-            canvas.drawBitmap(artThumb != null ? artThumb : art, null, thumbRect, paint);
-            paint.setFilterBitmap(false);
-            canvas.restore();
-        } else {
-            paint.setColor(Appearance.withAlpha(accent, 0x99));
-            canvas.drawRoundRect(thumbRect, 7f * dp, 7f * dp, paint);
-        }
-
-        float textX = tx + thumb + 9f * dp;
-        float controlsW = 144f * dp * m;
-        float textMaxW = Math.max(0, w - textX - controlsW - 12f * dp);
-        paint.setTextAlign(Paint.Align.LEFT);
-        if (volumeFrac >= 0f && m > 0.3f) {
-            // 音量イベント: バー＋％
-            paint.setColor(Color.WHITE);
-            paint.setFakeBoldText(true);
-            paint.setTextSize(13f * dp);
-            canvas.drawText("音量 " + Math.round(volumeFrac * 100f) + "%",
-                    textX, cy - 4f * dp, paint);
-            paint.setFakeBoldText(false);
-            float barW = Math.max(30f * dp, textMaxW);
-            float barY = cy + 9f * dp;
-            paint.setColor(0x40FFFFFF);
-            canvas.drawRoundRect(new RectF(textX, barY, textX + barW,
-                    barY + 5f * dp), 3f * dp, 3f * dp, paint);
-            paint.setColor(accent);
-            canvas.drawRoundRect(new RectF(textX, barY,
-                    textX + barW * volumeFrac, barY + 5f * dp),
-                    3f * dp, 3f * dp, paint);
-        } else if (m > 0.25f) {
-            String head = !eventText.isEmpty() ? eventText : title;
-            paint.setColor(Color.WHITE);
-            paint.setFakeBoldText(true);
-            paint.setTextSize(13.5f * dp);
-            canvas.drawText(ellipsize(head, paint, textMaxW),
-                    textX, cy - 1f * dp, paint);
-            paint.setFakeBoldText(false);
-            paint.setColor(0xB3FFFFFF);
-            paint.setTextSize(11.5f * dp);
-            String sub = !eventText.isEmpty() ? title : artist;
-            canvas.drawText(ellipsize(sub, paint, textMaxW),
-                    textX, cy + 15f * dp, paint);
-        } else {
-            // 小型: 曲名の一部＋ミニ波形
-            paint.setColor(Color.WHITE);
-            paint.setTextSize(12f * dp);
-            float waveW = (cameraPill ? 24f : 34f) * dp;
-            canvas.drawText(ellipsize(title, paint,
-                    Math.max(0, textMaxW - waveW)), textX, cy + 4f * dp, paint);
-            drawMiniWave(canvas, w - waveW - 12f * dp, cy, waveW, dp);
-        }
-
-        // 展開時の音楽操作（前曲／再生・一時停止／次曲、各48dpタップ領域）
-        if (m > 0.55f) {
-            float a = (m - 0.55f) / 0.45f;
-            float btnR = 17f * dp;
-            float prevCx = w - 120f * dp;
-            float playCx = w - 72f * dp;
-            float nextCx = w - 24f * dp;
-            float s = 7f * dp * playPop;
-            Path icon = new Path();
-            // リキッド素材の円盤（薄いガラス＋縁ハイライト）
-            for (float cx : new float[]{prevCx, playCx, nextCx}) {
-                paint.setStyle(Paint.Style.FILL);
-                paint.setColor(Appearance.withAlpha(
-                        cx == playCx ? accent : Color.WHITE,
-                        (int) ((cx == playCx ? 0x59 : 0x26) * a)));
-                canvas.drawCircle(cx, cy, btnR, paint);
-                paint.setStyle(Paint.Style.STROKE);
-                paint.setStrokeWidth(Math.max(1f, dp));
-                paint.setColor(Appearance.withAlpha(Color.WHITE,
-                        (int) (0x59 * a)));
-                canvas.drawCircle(cx, cy, btnR - 0.5f * dp, paint);
-                paint.setStyle(Paint.Style.FILL);
-            }
-            paint.setColor(Appearance.withAlpha(Color.WHITE,
-                    (int) (255 * a)));
-            // 前曲
-            canvas.drawRect(prevCx - s * 0.95f, cy - s,
-                    prevCx - s * 0.55f, cy + s, paint);
-            icon.moveTo(prevCx + s * 0.9f, cy - s);
-            icon.lineTo(prevCx - s * 0.4f, cy);
-            icon.lineTo(prevCx + s * 0.9f, cy + s);
-            icon.close();
-            canvas.drawPath(icon, paint);
-            // 再生/一時停止
-            icon.reset();
-            if (playing) {
-                canvas.drawRect(playCx - s * 0.8f, cy - s,
-                        playCx - s * 0.25f, cy + s, paint);
-                canvas.drawRect(playCx + s * 0.25f, cy - s,
-                        playCx + s * 0.8f, cy + s, paint);
-            } else {
-                icon.moveTo(playCx - s * 0.6f, cy - s);
-                icon.lineTo(playCx + s * 0.9f, cy);
-                icon.lineTo(playCx - s * 0.6f, cy + s);
-                icon.close();
-                canvas.drawPath(icon, paint);
-            }
-            // 次曲
-            icon.reset();
-            icon.moveTo(nextCx - s * 0.9f, cy - s);
-            icon.lineTo(nextCx + s * 0.4f, cy);
-            icon.lineTo(nextCx - s * 0.9f, cy + s);
-            icon.close();
-            canvas.drawPath(icon, paint);
-            canvas.drawRect(nextCx + s * 0.55f, cy - s,
-                    nextCx + s * 0.95f, cy + s, paint);
-        }
+        drawContent(canvas, w, h, dp, m);
         canvas.restore();
     }
 
-    /**
-     * インカメ配置の描画（v5.2.8、iPhoneのDynamic Island風）。
-     * ピル中央のインカメ部分は黒い空白として確保し、文字・ジャケット・
-     * 波形・ボタンがカメラに重ならないよう左右へ分割する。
-     * 通常時: 左にジャケット、右に波形。展開時: 左にジャケット＋
-     * タイトル／アーティスト（空白の手前で省略）、右に波形、
-     * 操作ボタンはカメラの下段中央。
-     */
-    private void drawCameraLayout(Canvas canvas, float w, float h,
-                                  float dp, float m) {
-        float cy = h / 2f;
-        float blankHalf = cameraBlankDp * dp / 2f;
-        float blankL = w / 2f - blankHalf;
-        float blankR = w / 2f + blankHalf;
-        // 左: ミニジャケット
-        float thumb = (19f + 9f * m) * dp * thumbPop;
-        float tx = 9f * dp;
-        float thumbCy = cy - 14f * dp * m;
-        RectF thumbRect = new RectF(tx, thumbCy - thumb / 2f,
-                tx + thumb, thumbCy + thumb / 2f);
+    private void drawContent(Canvas canvas, float w, float h,
+                             float dp, float m) {
+        // ジャケットと波形は小型→展開で位置・大きさが連続的に移る
+        float thumb = (26f + 16f * m) * dp * thumbPop;
+        float thumbX = (6f + 8f * m) * dp;
+        float topCy = (SMALL_H / 2f + (30f - SMALL_H / 2f) * m) * dp;
+        RectF thumbRect = new RectF(thumbX, topCy - thumb / 2f,
+                thumbX + thumb, topCy + thumb / 2f);
+        float thumbRadius = (7f + 3f * m) * dp;
         if (art != null && !art.isRecycled()) {
             canvas.save();
             Path clip = new Path();
-            clip.addRoundRect(thumbRect, 7f * dp, 7f * dp, Path.Direction.CW);
+            clip.addRoundRect(thumbRect, thumbRadius, thumbRadius,
+                    Path.Direction.CW);
             canvas.clipPath(clip);
             paint.setFilterBitmap(true);
+            paint.setAlpha(255);
             canvas.drawBitmap(artThumb != null ? artThumb : art,
                     null, thumbRect, paint);
             paint.setFilterBitmap(false);
             canvas.restore();
         } else {
             paint.setColor(Appearance.withAlpha(accent, 0x99));
-            canvas.drawRoundRect(thumbRect, 7f * dp, 7f * dp, paint);
+            canvas.drawRoundRect(thumbRect, thumbRadius, thumbRadius, paint);
         }
-        // 右: ミニ波形（空白の右側に収める）
-        float waveW = Math.min(30f * dp,
-                Math.max(12f * dp, w - blankR - 14f * dp));
-        drawMiniWave(canvas, w - waveW - 12f * dp, thumbCy, waveW, dp);
-        if (m <= 0.25f) return; // 通常時はジャケット＋波形だけ
-        float textX = tx + thumb + 8f * dp;
-        float textMaxW = Math.max(0, blankL - textX - 4f * dp);
+
+        // 右の波形（小型・展開とも右端）
+        float waveW = 30f * dp;
+        drawMiniWave(canvas, w - waveW - (12f + 2f * m) * dp, topCy,
+                waveW, dp, 1f);
+
+        // 展開コンテンツは少し遅れてフェード＋スライドインする
+        float ea = stage(m, 0.3f, 0.75f);
+        if (ea <= 0.01f) return;
+        int layer = canvas.saveLayerAlpha(0f, 0f, w, h,
+                Math.round(255f * ea));
+        canvas.translate(0f, (1f - ea) * 7f * dp);
+
+        float textX = thumbX + thumb + 10f * dp;
+        float blankL = w / 2f - cameraBlankDp * dp / 2f;
+        float textRight = cameraPill
+                ? blankL - 6f * dp
+                : w - waveW - 24f * dp;
+        float textMaxW = Math.max(0f, textRight - textX);
         paint.setTextAlign(Paint.Align.LEFT);
+        paint.setLetterSpacing(-0.01f);
         if (volumeFrac >= 0f) {
-            // 音量: ラベルは左、バーはカメラ下段を横断
             paint.setColor(Color.WHITE);
             paint.setFakeBoldText(true);
-            paint.setTextSize(13f * dp);
-            canvas.drawText(ellipsize("音量 "
-                            + Math.round(volumeFrac * 100f) + "%",
-                            paint, textMaxW),
-                    textX, thumbCy + 4f * dp, paint);
+            paint.setTextSize(15f * dp);
+            canvas.drawText(ellipsize("音量", paint, textMaxW),
+                    textX, topCy + 5f * dp, paint);
             paint.setFakeBoldText(false);
-            float barX = 16f * dp;
-            float barW = w - 32f * dp;
-            float barY = h - 18f * dp;
+            // 下段の音量バー（白）＋右端に％
+            float barX = 18f * dp;
+            float barW = w - 36f * dp - 44f * dp;
+            float barY = h - 27f * dp;
             paint.setColor(0x40FFFFFF);
             canvas.drawRoundRect(new RectF(barX, barY, barX + barW,
-                    barY + 5f * dp), 3f * dp, 3f * dp, paint);
-            paint.setColor(accent);
+                    barY + 6f * dp), 3f * dp, 3f * dp, paint);
+            paint.setColor(Color.WHITE);
             canvas.drawRoundRect(new RectF(barX, barY,
-                    barX + barW * volumeFrac, barY + 5f * dp),
+                    barX + barW * clamp01(volumeFrac), barY + 6f * dp),
                     3f * dp, 3f * dp, paint);
-            return;
-        }
-        // 左: タイトル／アーティスト（空白の手前で必ず省略）
-        String head = !eventText.isEmpty() ? eventText : title;
-        paint.setColor(Color.WHITE);
-        paint.setFakeBoldText(true);
-        paint.setTextSize(13f * dp);
-        canvas.drawText(ellipsize(head, paint, textMaxW),
-                textX, thumbCy - 1f * dp, paint);
-        paint.setFakeBoldText(false);
-        paint.setColor(0xB3FFFFFF);
-        paint.setTextSize(11f * dp);
-        String sub = !eventText.isEmpty() ? title : artist;
-        canvas.drawText(ellipsize(sub, paint, textMaxW),
-                textX, thumbCy + 14f * dp, paint);
-        // 下段中央: 前曲／再生・一時停止／次曲（カメラに重ならない）
-        if (m > 0.55f) {
-            float a = (m - 0.55f) / 0.45f;
-            float btnCy = h - 17f * dp;
-            float btnR = 14f * dp;
-            float prevCx = w / 2f - 48f * dp;
-            float playCx = w / 2f;
-            float nextCx = w / 2f + 48f * dp;
-            float s = 6f * dp * playPop;
-            Path icon = new Path();
-            for (float cx : new float[]{prevCx, playCx, nextCx}) {
-                paint.setStyle(Paint.Style.FILL);
-                paint.setColor(Appearance.withAlpha(
-                        cx == playCx ? accent : Color.WHITE,
-                        (int) ((cx == playCx ? 0x59 : 0x26) * a)));
-                canvas.drawCircle(cx, btnCy, btnR, paint);
-                paint.setStyle(Paint.Style.STROKE);
-                paint.setStrokeWidth(Math.max(1f, dp));
-                paint.setColor(Appearance.withAlpha(Color.WHITE,
-                        (int) (0x59 * a)));
-                canvas.drawCircle(cx, btnCy, btnR - 0.5f * dp, paint);
-                paint.setStyle(Paint.Style.FILL);
+            paint.setTextAlign(Paint.Align.RIGHT);
+            paint.setTextSize(13f * dp);
+            paint.setColor(0xCCFFFFFF);
+            canvas.drawText(Math.round(volumeFrac * 100f) + "%",
+                    w - 18f * dp, barY + 6f * dp, paint);
+            paint.setTextAlign(Paint.Align.LEFT);
+        } else {
+            String head = !eventText.isEmpty() ? eventText : title;
+            String sub = !eventText.isEmpty() ? title : artist;
+            paint.setColor(Color.WHITE);
+            paint.setFakeBoldText(true);
+            paint.setTextSize(15f * dp);
+            canvas.drawText(ellipsize(head, paint, textMaxW),
+                    textX, topCy - 2f * dp, paint);
+            paint.setFakeBoldText(false);
+            paint.setColor(0x99FFFFFF);
+            paint.setTextSize(13f * dp);
+            canvas.drawText(ellipsize(sub, paint, textMaxW),
+                    textX, topCy + 17f * dp, paint);
+            // 下段中央: 円盤なしの前曲／再生・一時停止／次曲
+            float ca = stage(m, 0.5f, 0.9f);
+            if (ca > 0.01f) {
+                float btnCy = h - 24f * dp + (1f - ca) * 5f * dp;
+                float grow = 0.82f + 0.18f * ca;
+                drawTransport(canvas, w / 2f - 56f * dp, btnCy,
+                        9f * dp * grow, -1, ca);
+                drawTransport(canvas, w / 2f, btnCy,
+                        12f * dp * grow * playPop, 0, ca);
+                drawTransport(canvas, w / 2f + 56f * dp, btnCy,
+                        9f * dp * grow, 1, ca);
             }
-            paint.setColor(Appearance.withAlpha(Color.WHITE,
-                    (int) (255 * a)));
-            canvas.drawRect(prevCx - s * 0.95f, btnCy - s,
-                    prevCx - s * 0.55f, btnCy + s, paint);
-            icon.moveTo(prevCx + s * 0.9f, btnCy - s);
-            icon.lineTo(prevCx - s * 0.4f, btnCy);
-            icon.lineTo(prevCx + s * 0.9f, btnCy + s);
-            icon.close();
-            canvas.drawPath(icon, paint);
-            icon.reset();
+        }
+        paint.setLetterSpacing(0f);
+        canvas.restoreToCount(layer);
+    }
+
+    /** 円盤なしの白いトランスポートアイコン。kind: -1前曲 0再生/一時停止 1次曲。 */
+    private void drawTransport(Canvas canvas, float cx, float cy,
+                               float s, int kind, float alpha) {
+        paint.setStyle(Paint.Style.FILL);
+        paint.setColor(Appearance.withAlpha(Color.WHITE,
+                Math.round(255f * alpha)));
+        Path icon = new Path();
+        if (kind == 0) {
             if (playing) {
-                canvas.drawRect(playCx - s * 0.8f, btnCy - s,
-                        playCx - s * 0.25f, btnCy + s, paint);
-                canvas.drawRect(playCx + s * 0.25f, btnCy - s,
-                        playCx + s * 0.8f, btnCy + s, paint);
+                float bw = s * 0.62f, gap = s * 0.34f;
+                canvas.drawRoundRect(new RectF(cx - gap - bw, cy - s,
+                        cx - gap, cy + s), bw / 2f, bw / 2f, paint);
+                canvas.drawRoundRect(new RectF(cx + gap, cy - s,
+                        cx + gap + bw, cy + s), bw / 2f, bw / 2f, paint);
             } else {
-                icon.moveTo(playCx - s * 0.6f, btnCy - s);
-                icon.lineTo(playCx + s * 0.9f, btnCy);
-                icon.lineTo(playCx - s * 0.6f, btnCy + s);
+                icon.moveTo(cx - s * 0.62f, cy - s);
+                icon.lineTo(cx + s * 0.92f, cy);
+                icon.lineTo(cx - s * 0.62f, cy + s);
                 icon.close();
                 canvas.drawPath(icon, paint);
             }
-            icon.reset();
-            icon.moveTo(nextCx - s * 0.9f, btnCy - s);
-            icon.lineTo(nextCx + s * 0.4f, btnCy);
-            icon.lineTo(nextCx - s * 0.9f, btnCy + s);
-            icon.close();
-            canvas.drawPath(icon, paint);
-            canvas.drawRect(nextCx + s * 0.55f, btnCy - s,
-                    nextCx + s * 0.95f, btnCy + s, paint);
+            return;
         }
+        float dir = kind; // -1: 左向き 1: 右向き
+        icon.moveTo(cx - dir * s * 0.95f, cy - s);
+        icon.lineTo(cx + dir * s * 0.35f, cy);
+        icon.lineTo(cx - dir * s * 0.95f, cy + s);
+        icon.close();
+        canvas.drawPath(icon, paint);
+        float barX = cx + dir * s * 0.55f;
+        float bw = s * 0.34f;
+        canvas.drawRoundRect(new RectF(
+                Math.min(barX, barX + dir * bw), cy - s,
+                Math.max(barX, barX + dir * bw), cy + s),
+                bw / 2f, bw / 2f, paint);
     }
 
     private void drawMiniWave(Canvas canvas, float x, float cy,
-                              float width, float dp) {
+                              float width, float dp, float alpha) {
         int bars = 5;
-        float bw = 3f * dp;
+        float bw = 3.5f * dp;
         float gap = (width - bars * bw) / (bars - 1);
         for (int i = 0; i < bars; i++) {
+            // 時刻ベースの位相で常時うねる（levelが来ない
+            // オーバーレイ表示でも止まって見えない）
+            float t = android.os.SystemClock.uptimeMillis() / 1000f;
             float phase = playing
-                    ? (0.35f + 0.65f * Math.abs(
-                            (float) Math.sin(level * 6f + i * 1.3f)))
-                    : 0.18f;
-            float bh = Math.max(3f * dp, 15f * dp * phase
-                    * (0.4f + 0.6f * level));
-            paint.setColor(accent);
+                    ? (0.3f + 0.7f * Math.abs((float) Math.sin(
+                            t * 5.2f + i * 1.25f
+                                    + level * 3f)))
+                    : 0.16f;
+            float bh = Math.max(4f * dp, 18f * dp * phase
+                    * (0.55f + 0.45f * Math.max(level, 0.35f)));
+            // 再生中はアクセント色、一時停止中は灰色で平らに
+            paint.setColor(playing
+                    ? Appearance.withAlpha(accent,
+                            Math.round(255f * alpha))
+                    : Appearance.withAlpha(Color.WHITE,
+                            Math.round(0x66 * alpha)));
             float bx = x + i * (bw + gap);
             canvas.drawRoundRect(new RectF(bx, cy - bh / 2f, bx + bw,
                     cy + bh / 2f), bw / 2f, bw / 2f, paint);
@@ -1751,9 +1727,11 @@ final class IslandView extends View {
     private String ellipsize(String text, Paint p, float maxW) {
         if (text == null || maxW <= 0) return "";
         float bucket = Math.round(maxW / 8f) * 8f;
-        if (text.equals(ellCacheIn) && bucket == ellCacheW
-                && p.getTextSize() == ellCacheSize && ellCacheOut != null) {
-            return ellCacheOut;
+        for (int i = 0; i < ellIn.length; i++) {
+            if (text.equals(ellIn[i]) && bucket == ellW[i]
+                    && p.getTextSize() == ellSize[i] && ellOut[i] != null) {
+                return ellOut[i];
+            }
         }
         String out;
         if (p.measureText(text) <= maxW) {
@@ -1765,10 +1743,12 @@ final class IslandView extends View {
             }
             out = t + "…";
         }
-        ellCacheIn = text;
-        ellCacheW = bucket;
-        ellCacheSize = p.getTextSize();
-        ellCacheOut = out;
+        int slot = ellNext;
+        ellNext = (ellNext + 1) % ellIn.length;
+        ellIn[slot] = text;
+        ellOut[slot] = out;
+        ellW[slot] = bucket;
+        ellSize[slot] = p.getTextSize();
         return out;
     }
 }

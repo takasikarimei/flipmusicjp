@@ -93,20 +93,24 @@ final class Displays {
         ownWindowAtMs = System.currentTimeMillis();
     }
 
-    /** 小さいほぼ正方形〜横長＝カバー画面らしい寸法か。 */
-    static boolean looksLikeCoverSize(int w, int h) {
-        return w > 0 && w <= 900 && h > 0 && h <= w * 1.4f;
+    /**
+     * 小さいほぼ正方形〜横長＝カバー画面らしい寸法か。
+     * しきい値は実験的機能の手動調整（既定は従来の900px・140%）。
+     */
+    static boolean looksLikeCoverSize(Context c, int w, int h) {
+        return w > 0 && w <= Prefs.coverDetectMaxWidthPx(c) && h > 0
+                && h <= w * (Prefs.coverDetectRatioPct(c) / 100f);
     }
 
     static boolean isCoverActive(Context c) {
         ensureStarted(c);
         float angle = hingeAngle;
         if (!Float.isNaN(angle)) {
-            if (angle <= 50f) {
+            if (angle <= Prefs.hingeClosedDeg(c)) {
                 lastReason = "ヒンジ角度" + Math.round(angle) + "度（閉じている）";
                 return true;
             }
-            if (angle >= 80f) {
+            if (angle >= Prefs.hingeOpenDeg(c)) {
                 lastReason = "ヒンジ角度" + Math.round(angle) + "度（開いている）";
                 return false;
             }
@@ -128,7 +132,7 @@ final class Displays {
                         catch (Exception e) { size.set(0, 0); }
                         if (d.getDisplayId() == Display.DEFAULT_DISPLAY) {
                             // カバー画面がデフォルトとして見えている場合
-                            if (looksLikeCoverSize(size.x, size.y)) {
+                            if (looksLikeCoverSize(c, size.x, size.y)) {
                                 lastReason = "デフォルト画面が小さい"
                                         + size.x + "x" + size.y;
                                 return true;
@@ -151,7 +155,7 @@ final class Displays {
                                 return true;
                             }
                         }
-                        if (looksLikeCoverSize(size.x, size.y)) {
+                        if (looksLikeCoverSize(c, size.x, size.y)) {
                             lastReason = "小さい画面id=" + d.getDisplayId()
                                     + " " + size.x + "x" + size.y + "がON";
                             return true;
@@ -162,7 +166,7 @@ final class Displays {
         } catch (Exception ignored) {}
         // 自分が前面で小さい画面に出ている＝カバー画面
         if (MainActivity.isForeground()
-                && looksLikeCoverSize(ownWindowW, ownWindowH)
+                && looksLikeCoverSize(c, ownWindowW, ownWindowH)
                 && System.currentTimeMillis() - ownWindowAtMs < 60_000L) {
             lastReason = "自分のウィンドウが小さい"
                     + ownWindowW + "x" + ownWindowH;

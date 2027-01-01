@@ -759,7 +759,10 @@ public class MainActivity extends Activity {
         lastW = w; lastH = h;
         Displays.noteOwnWindow(w, h);
         float ratio = (float) w / (float) h;
-        boolean cover = w <= dp(460) && ratio > 0.78f && ratio < 1.25f;
+        // 判定しきい値は実験的機能の手動調整（既定は従来のFlip6向け値）
+        boolean cover = w <= dp(Prefs.coverMaxWidthDp(this))
+                && ratio > Prefs.coverRatioMinPct(this) / 100f
+                && ratio < Prefs.coverRatioMaxPct(this) / 100f;
         if (cover != coverMode) {
             coverMode = cover;
             // カバー画面ではアイランドが出ない分、上部の空きに
@@ -768,13 +771,16 @@ public class MainActivity extends Activity {
             applyAppearance();
         }
         int side = compactMode ? dp(10)
-                : (cover ? dp(14) : (w > dp(560) ? dp(56) : dp(20)));
+                : (cover ? dp(Prefs.coverSidePadDp(this))
+                        : (w > dp(560) ? dp(56) : dp(20)));
         // エッジツーエッジ: 背景は画面最下部まで伸ばし、操作部だけ
         // ジェスチャーハンドルに被らないようインセット分（上限付き）避ける。
         // 増えた高さは artWrap（weight=1）が吸収し、下段が下がって余白が増える。
-        int top = (compactMode ? dp(4) : (cover ? dp(8) : dp(14)))
+        int top = (compactMode ? dp(4)
+                : (cover ? dp(Prefs.coverTopPadDp(this)) : dp(14)))
                 + Math.min(insetT, dp(28));
-        int bottom = (compactMode ? dp(8) : (cover ? dp(16) : dp(20)))
+        int bottom = (compactMode ? dp(8)
+                : (cover ? dp(Prefs.coverBottomPadDp(this)) : dp(20)))
                 + Math.min(insetB, compactMode ? dp(20) : dp(28));
         int left = side + insetL;
         int right = side + insetR;
@@ -783,7 +789,8 @@ public class MainActivity extends Activity {
                 || content.getPaddingBottom() != bottom) {
             content.setPadding(left, top, right, bottom);
         }
-        int camInset = (cover && !compactMode) ? dp(54) : 0;
+        int camInset = (cover && !compactMode)
+                ? dp(Prefs.cameraInsetDp(this)) : 0;
         if (transportRow.getPaddingRight() != camInset) {
             transportRow.setPadding(0, 0, camInset, 0);
             volumeRow.setPadding(0, 0, camInset, 0);
@@ -2139,14 +2146,25 @@ public class MainActivity extends Activity {
             panel.setScaleY(0.94f);
             panel.setTranslationY(dp(24));
             Springs.alpha(sheet, 1f, 0.35f, 1f, null);
-            Springs.viewIn(panel, 0L, 0.5f, 0.82f);
+            Springs.viewIn(panel, 0L, 0.5f, 0.84f);
+            // 中身も上から順にわずかに遅れて浮かび上がる
+            if (sheetContent != null) {
+                int n = Math.min(sheetContent.getChildCount(), 16);
+                for (int i = 0; i < n; i++) {
+                    View child = sheetContent.getChildAt(i);
+                    child.setAlpha(0f);
+                    child.setTranslationY(dp(12));
+                    Springs.viewIn(child, 30L + i * 22L, 0.48f, 0.88f);
+                }
+            }
         } else {
             islandPreviewing = false;
             // 閉じるときも小さく沈んで消える（出現モーフの逆再生）
             LinearLayout panel = (LinearLayout) sheet.getChildAt(1);
             Springs.alpha(sheet, 0f, 0.32f, 1f,
                     () -> { if (!settingsOpen) sheet.setVisibility(View.GONE); });
-            Springs.scale(panel, 0.94f, 0.38f, 0.9f);
+            Springs.scale(panel, 0.96f, 0.38f, 0.9f);
+            Springs.translationY(panel, dp(28), 0.38f, 0.92f);
             applyAppearance(); // アイランド表示を戻す
             resetAodIdleTimer();
         }
@@ -3061,6 +3079,137 @@ public class MainActivity extends Activity {
         oLp.setMargins(0, dp(8), 0, 0);
         sheetContent.addView(overlayBtn, oLp);
 
+        // 実験的機能: 他の折りたたみスマホ対応（v5.2.20）
+        sheetContent.addView(sectionLabel("実験的機能（他の折りたたみスマホ）"));
+        TextView expNote = tv("Galaxy Z Flip以外の折りたたみスマホ向けの"
+                + "実験的な設定です（実機未確認）。機種プロファイルで目安を"
+                + "流し込み、下のスライダーでカバー画面の余白・カメラ回避・"
+                + "判定しきい値を手動調整できます。既定はFlip6向けのままです。"
+                + "スライダーを動かすとプロファイルは「カスタム」になります。",
+                11, 0xCCFFFFFF, false);
+        expNote.setGravity(Gravity.LEFT);
+        sheetContent.addView(expNote);
+        addChips(sheetContent,
+                new String[]{"Galaxy Z Flip", "razr", "Mix Flip",
+                        "OPPO・vivo", "カスタム"},
+                Prefs.foldProfile(this), idx -> {
+                    Prefs.applyFoldProfile(this, idx);
+                    if (lastW > 0 && lastH > 0) applyWindowShape(lastW, lastH);
+                    IslandController.refreshAll();
+                    rebuildSettingsKeepingScroll();
+                });
+        // スライダー変更時はカスタム扱いにして即反映する
+        addSliderRow(sheetContent, "カバー判定の最大幅", 320, 640,
+                Prefs.coverMaxWidthDp(this), "dp", v -> {
+                    Prefs.setCoverMaxWidthDp(this, v);
+                    Prefs.setFoldProfile(this, 4);
+                    if (lastW > 0 && lastH > 0) applyWindowShape(lastW, lastH);
+                });
+        addSliderRow(sheetContent, "カバー判定の縦横比・下限", 40, 100,
+                Prefs.coverRatioMinPct(this), "%", v -> {
+                    Prefs.setCoverRatioMinPct(this, v);
+                    Prefs.setFoldProfile(this, 4);
+                    if (lastW > 0 && lastH > 0) applyWindowShape(lastW, lastH);
+                });
+        addSliderRow(sheetContent, "カバー判定の縦横比・上限", 100, 220,
+                Prefs.coverRatioMaxPct(this), "%", v -> {
+                    Prefs.setCoverRatioMaxPct(this, v);
+                    Prefs.setFoldProfile(this, 4);
+                    if (lastW > 0 && lastH > 0) applyWindowShape(lastW, lastH);
+                });
+        addSliderRow(sheetContent, "カバー画面の左右余白", 0, 40,
+                Prefs.coverSidePadDp(this), "dp", v -> {
+                    Prefs.setCoverSidePadDp(this, v);
+                    Prefs.setFoldProfile(this, 4);
+                    if (lastW > 0 && lastH > 0) applyWindowShape(lastW, lastH);
+                });
+        addSliderRow(sheetContent, "カバー画面の上余白", 0, 40,
+                Prefs.coverTopPadDp(this), "dp", v -> {
+                    Prefs.setCoverTopPadDp(this, v);
+                    Prefs.setFoldProfile(this, 4);
+                    if (lastW > 0 && lastH > 0) applyWindowShape(lastW, lastH);
+                });
+        addSliderRow(sheetContent, "カバー画面の下余白", 0, 48,
+                Prefs.coverBottomPadDp(this), "dp", v -> {
+                    Prefs.setCoverBottomPadDp(this, v);
+                    Prefs.setFoldProfile(this, 4);
+                    if (lastW > 0 && lastH > 0) applyWindowShape(lastW, lastH);
+                });
+        addSliderRow(sheetContent, "カメラ回避の右余白", 0, 90,
+                Prefs.cameraInsetDp(this), "dp", v -> {
+                    Prefs.setCameraInsetDp(this, v);
+                    Prefs.setFoldProfile(this, 4);
+                    if (lastW > 0 && lastH > 0) applyWindowShape(lastW, lastH);
+                });
+        addSliderRow(sheetContent, "閉じた判定のヒンジ角度", 20, 70,
+                Prefs.hingeClosedDeg(this), "度", v -> {
+                    Prefs.setHingeClosedDeg(this, v);
+                    Prefs.setFoldProfile(this, 4);
+                    IslandController.refreshAll();
+                });
+        addSliderRow(sheetContent, "開いた判定のヒンジ角度", 60, 120,
+                Prefs.hingeOpenDeg(this), "度", v -> {
+                    Prefs.setHingeOpenDeg(this, v);
+                    Prefs.setFoldProfile(this, 4);
+                    IslandController.refreshAll();
+                });
+        addSliderRow(sheetContent, "自動表示の折りたたみ角度", 20, 70,
+                Prefs.autoShowFoldDeg(this), "度", v -> {
+                    Prefs.setAutoShowFoldDeg(this, v);
+                    Prefs.setFoldProfile(this, 4);
+                });
+        addSliderRow(sheetContent, "カバー画面検出の最大幅", 600, 1600,
+                Prefs.coverDetectMaxWidthPx(this), "px", v -> {
+                    Prefs.setCoverDetectMaxWidthPx(this, v);
+                    Prefs.setFoldProfile(this, 4);
+                    IslandController.refreshAll();
+                });
+        addSliderRow(sheetContent, "カバー画面検出の縦横比上限", 100, 240,
+                Prefs.coverDetectRatioPct(this), "%", v -> {
+                    Prefs.setCoverDetectRatioPct(this, v);
+                    Prefs.setFoldProfile(this, 4);
+                    IslandController.refreshAll();
+                });
+        TextView autoModeLabel = tv("自動表示の判定方法", 15, Color.WHITE, false);
+        autoModeLabel.setGravity(Gravity.LEFT);
+        autoModeLabel.setPadding(dp(2), dp(10), dp(2), dp(2));
+        sheetContent.addView(autoModeLabel);
+        addChips(sheetContent,
+                new String[]{"標準", "ヒンジのみ", "カバー点灯のみ",
+                        "画面点灯のみ"},
+                Prefs.autoShowMode(this), idx -> {
+                    Prefs.setAutoShowMode(this, idx);
+                    rebuildSettingsKeepingScroll();
+                });
+        TextView autoModeNote = tv("標準はヒンジ角度と再生状態で判定します。"
+                + "ヒンジセンサーが無い／効かない機種では「カバー点灯のみ」、"
+                + "カバー画面が一覧に出ない機種では「画面点灯のみ」を試して"
+                + "ください（画面点灯のみは開いたときにも出る場合があります）。",
+                11, 0xCCFFFFFF, false);
+        autoModeNote.setGravity(Gravity.LEFT);
+        sheetContent.addView(autoModeNote);
+        LiquidTextButton expResetBtn = new LiquidTextButton(this);
+        expResetBtn.setText("実験的機能をFlip6向け既定に戻す");
+        expResetBtn.setTextSize(14);
+        expResetBtn.setAllCaps(false);
+        expResetBtn.setTextColor(0xE6FFFFFF);
+        styleLiquid(expResetBtn, false);
+        expResetBtn.setOnClickListener(v -> {
+            Prefs.applyFoldProfile(this, 0);
+            Prefs.setAutoShowMode(this, 0);
+            if (lastW > 0 && lastH > 0) applyWindowShape(lastW, lastH);
+            IslandController.refreshAll();
+            rebuildSettingsKeepingScroll();
+        });
+        LinearLayout.LayoutParams erLp = new LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.MATCH_PARENT, dp(44));
+        erLp.setMargins(0, dp(8), 0, 0);
+        sheetContent.addView(expResetBtn, erLp);
+        TextView expDiag = tv(Displays.diagnostics(this), 11, 0xCCFFFFFF, false);
+        expDiag.setGravity(Gravity.LEFT);
+        expDiag.setPadding(0, dp(8), 0, 0);
+        sheetContent.addView(expDiag);
+
         // アップデート
         sheetContent.addView(sectionLabel("アップデート"));
         TextView verLabel = tv("現在のバージョン: v" + Updater.currentVersion(this),
@@ -3760,11 +3909,12 @@ public class MainActivity extends Activity {
             View v = views[i];
             if (v == null || v.getVisibility() != View.VISIBLE) continue;
             v.setAlpha(0f);
-            v.setTranslationY(dp(auto ? 10 : 20));
-            v.setScaleX(auto ? 0.98f : 0.95f);
-            v.setScaleY(auto ? 0.98f : 0.95f);
-            Springs.viewIn(v, auto ? i * 25L : i * 60L,
-                    auto ? 0.42f : 0.58f, 0.82f);
+            v.setTranslationY(dp(auto ? 8 : 16));
+            v.setScaleX(auto ? 0.985f : 0.965f);
+            v.setScaleY(auto ? 0.985f : 0.965f);
+            // iOS風: 間隔を詰めたスタッガー＋跳ねすぎないバネ
+            Springs.viewIn(v, auto ? i * 18L : i * 45L,
+                    auto ? 0.4f : 0.52f, 0.86f);
         }
     }
 
@@ -3787,11 +3937,23 @@ public class MainActivity extends Activity {
         artist.setAlpha(0f);
         artist.setTranslationY(dp(14));
         Springs.viewIn(artist, 120L, 0.55f, 0.85f);
-        // 操作カプセルも小さく跳ねて曲変更を知らせる
+        // 操作カプセルはスカッシュ＆ストレッチで跳ねて曲変更を知らせる
         if (transportRow != null) {
-            transportRow.setScaleX(0.94f);
-            transportRow.setScaleY(0.94f);
-            Springs.scaleDelayed(transportRow, 1f, 0.55f, 0.62f, 90L);
+            transportRow.setScaleX(0.955f);
+            transportRow.setScaleY(1.045f);
+            Springs.scaleXY(transportRow, 1f, 1f, 0.5f, 0.6f);
+        }
+        // ビジュアライザーと進行バーも遅れて浮かび上がる
+        if (visualizer != null
+                && visualizer.getVisibility() == View.VISIBLE) {
+            visualizer.setAlpha(0f);
+            visualizer.setTranslationY(dp(10));
+            Springs.viewIn(visualizer, 160L, 0.5f, 0.88f);
+        }
+        if (seekBox != null && seekBox.getVisibility() == View.VISIBLE) {
+            seekBox.setAlpha(0f);
+            seekBox.setTranslationY(dp(8));
+            Springs.viewIn(seekBox, 200L, 0.5f, 0.88f);
         }
     }
 
@@ -3882,9 +4044,9 @@ public class MainActivity extends Activity {
     private boolean isCoverScreen() {
         // 自分のウィンドウが小さいほぼ正方形ならカバー画面。
         // ヒンジ角度等による判定（Displays）でも閉じていればカバー画面。
-        if (Displays.looksLikeCoverSize(lastW, lastH)) return true;
+        if (Displays.looksLikeCoverSize(this, lastW, lastH)) return true;
         android.util.DisplayMetrics dm = getResources().getDisplayMetrics();
-        if (Displays.looksLikeCoverSize(dm.widthPixels, dm.heightPixels)) {
+        if (Displays.looksLikeCoverSize(this, dm.widthPixels, dm.heightPixels)) {
             return true;
         }
         return Displays.isCoverActive(this);
@@ -4059,10 +4221,10 @@ public class MainActivity extends Activity {
             // 小さいピルから膨らむ出現モーフ
             volumeOverlay.setPivotX(volumeOverlay.getWidth());
             volumeOverlay.setPivotY(volumeOverlay.getHeight() / 2f);
-            volumeOverlay.setScaleX(0.55f);
-            volumeOverlay.setScaleY(0.55f);
+            volumeOverlay.setScaleX(0.45f);
+            volumeOverlay.setScaleY(0.7f);
             volumeOverlay.setAlpha(0f);
-            Springs.viewIn(volumeOverlay, 0L, 0.45f, 0.72f);
+            Springs.viewIn(volumeOverlay, 0L, 0.42f, 0.74f);
         } else {
             Springs.alpha(volumeOverlay, 1f, 0.25f, 1f, null);
         }
@@ -4071,7 +4233,11 @@ public class MainActivity extends Activity {
 
     private void hideVolumeOverlay() {
         if (volumeOverlay == null) return;
-        Springs.alpha(volumeOverlay, 0f, 0.35f, 1f,
+        // 右端へ吸い込まれるように縮んで消える
+        volumeOverlay.setPivotX(volumeOverlay.getWidth());
+        volumeOverlay.setPivotY(volumeOverlay.getHeight() / 2f);
+        Springs.scaleXY(volumeOverlay, 0.6f, 0.75f, 0.34f, 0.9f);
+        Springs.alpha(volumeOverlay, 0f, 0.3f, 1f,
                 () -> volumeOverlay.setVisibility(View.GONE));
     }
 

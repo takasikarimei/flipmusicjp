@@ -38,7 +38,8 @@ public class AutoShowService extends Service implements SensorEventListener {
     private static final int NOTIF_ID = 1001;
     private static final long COOLDOWN_MS = 30_000L;
     private static final long LAUNCH_DEBOUNCE_MS = 2_500L;
-    private static final float FOLDED_MAX_ANGLE = 45f;
+    // 折りたたみ判定の角度しきい値は実験的機能の手動調整
+    // （Prefs.autoShowFoldDeg、既定45度＝従来値）
 
     private final Handler handler = new Handler(Looper.getMainLooper());
     private SensorManager sensorManager;
@@ -241,8 +242,9 @@ public class AutoShowService extends Service implements SensorEventListener {
             // 閉じる動きで折りたたみ域（50度以下）へ入った瞬間に先回り判定。
             // カバー画面の点灯を待たずに判定を始め、点灯次第すぐ起動できる。
             // 開いている状態への誤発動は角度条件で防ぐ。
+            float closedDeg = Prefs.hingeClosedDeg(this);
             if (!Float.isNaN(prevHingeAngle)
-                    && prevHingeAngle > 50f && angle <= 50f) {
+                    && prevHingeAngle > closedDeg && angle <= closedDeg) {
                 scheduleAutoShowChecks();
             }
             prevHingeAngle = angle;
@@ -270,14 +272,31 @@ public class AutoShowService extends Service implements SensorEventListener {
 
         boolean playing = MediaSessions.isAnythingPlaying(this);
         float angle = hingeAngle;
-        if (!Float.isNaN(angle)) {
-            // 開いている（メイン画面）なら出さない
-            if (angle > FOLDED_MAX_ANGLE) return;
-            // 閉じている＝カバー画面。「再生中のみ」設定を尊重
-            if (Prefs.onlyPlaying(this) && !playing) return;
-        } else {
-            // 折りたたみ状態不明: 誤爆を避け、再生中のときだけ出す
-            if (!playing) return;
+        float foldDeg = Prefs.autoShowFoldDeg(this);
+        // 実験的機能: 自動表示の判定方法（既定0=標準で従来挙動）
+        switch (Prefs.autoShowMode(this)) {
+            case 1: // ヒンジ角度のみ（センサー無し機種では出さない）
+                if (Float.isNaN(angle) || angle > foldDeg) return;
+                if (Prefs.onlyPlaying(this) && !playing) return;
+                break;
+            case 2: // カバー画面の点灯のみ（ヒンジを見ない）
+                if (findCoverDisplayIdAnyAngle() == null) return;
+                if (Prefs.onlyPlaying(this) && !playing) return;
+                break;
+            case 3: // 画面点灯のみ（開閉を見ない。誤爆注意）
+                if (Prefs.onlyPlaying(this) && !playing) return;
+                break;
+            default: // 標準: ヒンジ＋再生状態
+                if (!Float.isNaN(angle)) {
+                    // 開いている（メイン画面）なら出さない
+                    if (angle > foldDeg) return;
+                    // 閉じている＝カバー画面。「再生中のみ」設定を尊重
+                    if (Prefs.onlyPlaying(this) && !playing) return;
+                } else {
+                    // 折りたたみ状態不明: 誤爆を避け、再生中のときだけ出す
+                    if (!playing) return;
+                }
+                break;
         }
         launchMain();
     }
@@ -324,7 +343,8 @@ public class AutoShowService extends Service implements SensorEventListener {
             Prefs.setCoverDisplayId(this, coverDisplayId);
         }
         float angle = hingeAngle;
-        boolean folded = Float.isNaN(angle) || angle <= FOLDED_MAX_ANGLE;
+        boolean folded = Float.isNaN(angle)
+                || angle <= Prefs.autoShowFoldDeg(this);
         if (folded && targetId > 0 && ShizukuHelper.isGranted(this)) {
             ShizukuHelper.launchOnCoverDisplayFast(this, targetId, aodWake,
                     result -> {
@@ -361,7 +381,13 @@ public class AutoShowService extends Service implements SensorEventListener {
 
     private Integer findCoverDisplayId() {
         float angle = hingeAngle;
-        if (Float.isNaN(angle) || angle > FOLDED_MAX_ANGLE) return null;
+        if (Float.isNaN(angle)
+                || angle > Prefs.autoShowFoldDeg(this)) return null;
+        return findCoverDisplayIdAnyAngle();
+    }
+
+    /** ヒンジ角度を見ずに、点灯中の小さい画面を探す（実験的判定用）。 */
+    private Integer findCoverDisplayIdAnyAngle() {
         try {
             DisplayManager dm = (DisplayManager)
                     getSystemService(Context.DISPLAY_SERVICE);

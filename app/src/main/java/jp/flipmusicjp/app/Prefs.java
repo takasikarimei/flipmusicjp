@@ -434,4 +434,165 @@ final class Prefs {
     static void clearKnownUpdate(Context c) {
         setKnownUpdate(c, "", "", 0L);
     }
+
+    // ---- 実験的機能: 他の折りたたみスマホ対応（v5.2.20） ----
+    /**
+     * 機種プロファイル: 0=Galaxy Z Flip系（既定・現行Flip6向け）
+     * 1=Motorola razr系 2=Xiaomi Mix Flip系 3=OPPO・vivo系 4=カスタム。
+     * プロファイル選択で下の手動調整値へ目安を流し込み、スライダーで
+     * 個別に合わせられる。既定値はすべて従来のFlip6向け挙動と同一。
+     * 他機種は実機未確認の実験的対応。
+     */
+    static int foldProfile(Context c) { return getInt(c, "fold_profile", 0); }
+    static void setFoldProfile(Context c, int v) {
+        putInt(c, "fold_profile", Math.max(0, Math.min(4, v)));
+    }
+
+    private static int clampRange(int v, int lo, int hi) {
+        return Math.max(lo, Math.min(hi, v));
+    }
+
+    /** カバー画面レイアウト判定: ウィンドウ幅の上限（dp）。 */
+    static int coverMaxWidthDp(Context c) {
+        return clampRange(getInt(c, "exp_cover_max_w_dp", 460), 320, 640);
+    }
+    static void setCoverMaxWidthDp(Context c, int v) {
+        putInt(c, "exp_cover_max_w_dp", clampRange(v, 320, 640));
+    }
+    /** カバー画面レイアウト判定: 縦横比（幅÷高さ）の下限（%）。 */
+    static int coverRatioMinPct(Context c) {
+        return clampRange(getInt(c, "exp_cover_ratio_min", 78), 40, 100);
+    }
+    static void setCoverRatioMinPct(Context c, int v) {
+        putInt(c, "exp_cover_ratio_min", clampRange(v, 40, 100));
+    }
+    /** カバー画面レイアウト判定: 縦横比（幅÷高さ）の上限（%）。 */
+    static int coverRatioMaxPct(Context c) {
+        return clampRange(getInt(c, "exp_cover_ratio_max", 125), 100, 220);
+    }
+    static void setCoverRatioMaxPct(Context c, int v) {
+        putInt(c, "exp_cover_ratio_max", clampRange(v, 100, 220));
+    }
+    /** カバー画面の左右余白（dp）。 */
+    static int coverSidePadDp(Context c) {
+        return clampRange(getInt(c, "exp_cover_side_pad", 14), 0, 40);
+    }
+    static void setCoverSidePadDp(Context c, int v) {
+        putInt(c, "exp_cover_side_pad", clampRange(v, 0, 40));
+    }
+    /** カバー画面の上余白（dp）。 */
+    static int coverTopPadDp(Context c) {
+        return clampRange(getInt(c, "exp_cover_top_pad", 8), 0, 40);
+    }
+    static void setCoverTopPadDp(Context c, int v) {
+        putInt(c, "exp_cover_top_pad", clampRange(v, 0, 40));
+    }
+    /** カバー画面の下余白（dp）。 */
+    static int coverBottomPadDp(Context c) {
+        return clampRange(getInt(c, "exp_cover_bottom_pad", 16), 0, 48);
+    }
+    static void setCoverBottomPadDp(Context c, int v) {
+        putInt(c, "exp_cover_bottom_pad", clampRange(v, 0, 48));
+    }
+    /** 下段コントロール右側のカメラ回避余白（dp）。 */
+    static int cameraInsetDp(Context c) {
+        return clampRange(getInt(c, "exp_camera_inset", 54), 0, 90);
+    }
+    static void setCameraInsetDp(Context c, int v) {
+        putInt(c, "exp_camera_inset", clampRange(v, 0, 90));
+    }
+    /** ヒンジ角度がこれ以下なら閉じている判定（度）。 */
+    static int hingeClosedDeg(Context c) {
+        return clampRange(getInt(c, "exp_hinge_closed", 50), 20, 70);
+    }
+    static void setHingeClosedDeg(Context c, int v) {
+        putInt(c, "exp_hinge_closed", clampRange(v, 20, 70));
+    }
+    /** ヒンジ角度がこれ以上なら開いている判定（度）。 */
+    static int hingeOpenDeg(Context c) {
+        return clampRange(getInt(c, "exp_hinge_open", 80), 60, 120);
+    }
+    static void setHingeOpenDeg(Context c, int v) {
+        putInt(c, "exp_hinge_open", clampRange(v, 60, 120));
+    }
+    /** 自動表示で折りたたみとみなすヒンジ角度の上限（度）。 */
+    static int autoShowFoldDeg(Context c) {
+        return clampRange(getInt(c, "exp_autoshow_fold", 45), 20, 70);
+    }
+    static void setAutoShowFoldDeg(Context c, int v) {
+        putInt(c, "exp_autoshow_fold", clampRange(v, 20, 70));
+    }
+    /** カバー画面検出（ディスプレイ一覧）: 幅の上限（px）。 */
+    static int coverDetectMaxWidthPx(Context c) {
+        return clampRange(getInt(c, "exp_detect_max_w_px", 900), 600, 1600);
+    }
+    static void setCoverDetectMaxWidthPx(Context c, int v) {
+        putInt(c, "exp_detect_max_w_px", clampRange(v, 600, 1600));
+    }
+    /** カバー画面検出: 高さ÷幅の上限（%）。 */
+    static int coverDetectRatioPct(Context c) {
+        return clampRange(getInt(c, "exp_detect_ratio", 140), 100, 240);
+    }
+    static void setCoverDetectRatioPct(Context c, int v) {
+        putInt(c, "exp_detect_ratio", clampRange(v, 100, 240));
+    }
+    /**
+     * 自動表示の判定方法: 0=標準（ヒンジ＋再生状態）
+     * 1=ヒンジ角度のみ 2=カバー画面の点灯のみ 3=画面点灯のみ。
+     */
+    static int autoShowMode(Context c) {
+        return clampRange(getInt(c, "exp_autoshow_mode", 0), 0, 3);
+    }
+    static void setAutoShowMode(Context c, int v) {
+        putInt(c, "exp_autoshow_mode", clampRange(v, 0, 3));
+    }
+
+    /**
+     * プロファイルの目安値を手動調整値へ流し込む。
+     * 0=Galaxy（従来値） 1=razr 2=Mix Flip 3=OPPO・vivo 4=カスタム（値維持）。
+     * 他機種の値はカバー画面の公称解像度からの目安で、実機未確認。
+     */
+    static void applyFoldProfile(Context c, int profile) {
+        setFoldProfile(c, profile);
+        switch (profile) {
+            case 0: // Galaxy Z Flip5/6/7（720x748前後、右下カメラ）
+                setCoverMaxWidthDp(c, 460); setCoverRatioMinPct(c, 78);
+                setCoverRatioMaxPct(c, 125); setCoverSidePadDp(c, 14);
+                setCoverTopPadDp(c, 8); setCoverBottomPadDp(c, 16);
+                setCameraInsetDp(c, 54); setHingeClosedDeg(c, 50);
+                setHingeOpenDeg(c, 80); setAutoShowFoldDeg(c, 45);
+                setCoverDetectMaxWidthPx(c, 900);
+                setCoverDetectRatioPct(c, 140);
+                break;
+            case 1: // Motorola razr系（ほぼ正方形の大画面カバー）
+                setCoverMaxWidthDp(c, 520); setCoverRatioMinPct(c, 80);
+                setCoverRatioMaxPct(c, 130); setCoverSidePadDp(c, 16);
+                setCoverTopPadDp(c, 10); setCoverBottomPadDp(c, 20);
+                setCameraInsetDp(c, 24); setHingeClosedDeg(c, 45);
+                setHingeOpenDeg(c, 75); setAutoShowFoldDeg(c, 45);
+                setCoverDetectMaxWidthPx(c, 1200);
+                setCoverDetectRatioPct(c, 140);
+                break;
+            case 2: // Xiaomi Mix Flip系（横長・高解像度カバー）
+                setCoverMaxWidthDp(c, 560); setCoverRatioMinPct(c, 85);
+                setCoverRatioMaxPct(c, 150); setCoverSidePadDp(c, 18);
+                setCoverTopPadDp(c, 10); setCoverBottomPadDp(c, 20);
+                setCameraInsetDp(c, 0); setHingeClosedDeg(c, 45);
+                setHingeOpenDeg(c, 75); setAutoShowFoldDeg(c, 45);
+                setCoverDetectMaxWidthPx(c, 1500);
+                setCoverDetectRatioPct(c, 140);
+                break;
+            case 3: // OPPO・vivo系（縦長／横長の小さいカバー）
+                setCoverMaxWidthDp(c, 520); setCoverRatioMinPct(c, 45);
+                setCoverRatioMaxPct(c, 180); setCoverSidePadDp(c, 12);
+                setCoverTopPadDp(c, 8); setCoverBottomPadDp(c, 16);
+                setCameraInsetDp(c, 0); setHingeClosedDeg(c, 45);
+                setHingeOpenDeg(c, 75); setAutoShowFoldDeg(c, 45);
+                setCoverDetectMaxWidthPx(c, 1100);
+                setCoverDetectRatioPct(c, 220);
+                break;
+            default: // カスタム: 現在の手動調整値をそのまま使う
+                break;
+        }
+    }
 }

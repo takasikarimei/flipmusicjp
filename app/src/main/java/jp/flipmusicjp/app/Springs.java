@@ -97,6 +97,22 @@ final class Springs {
                 view::setAlpha, onEnd);
     }
 
+    /** X/Y別々のスケール（スカッシュ＆ストレッチ用）。 */
+    static void scaleXY(View view, float targetX, float targetY,
+                        float response, float damping) {
+        Object[] keys = viewKeys(view);
+        animate(keys[2], view.getScaleX(), targetX, response, damping,
+                view::setScaleX, null);
+        animate(keys[3], view.getScaleY(), targetY, response, damping,
+                view::setScaleY, null);
+    }
+
+    static void translationY(View view, float target,
+                             float response, float damping) {
+        animate(viewKeys(view)[1], view.getTranslationY(), target,
+                response, damping, view::setTranslationY, null);
+    }
+
     private static final Map<View, Object[]> VIEW_KEYS =
             new java.util.WeakHashMap<>();
     private static Object[] viewKeys(View v) {
@@ -155,7 +171,8 @@ final class Springs {
             }
             if (e.setter != null) e.setter.set(e.x);
             // 十分近づいて速度も落ちたら目標値で確定して終了
-            if (Math.abs(e.x - e.target) < 0.0005f && Math.abs(e.v) < 0.005f) {
+            // 収束判定は少し緩め、見えない尻尾の再描画を早めに止める
+            if (Math.abs(e.x - e.target) < 0.0012f && Math.abs(e.v) < 0.012f) {
                 e.x = e.target;
                 if (e.setter != null) e.setter.set(e.x);
                 Runnable end = e.onEnd;
