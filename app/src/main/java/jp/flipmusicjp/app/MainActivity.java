@@ -1047,6 +1047,7 @@ public class MainActivity extends Activity {
 
     // ---------- 初回セットアップウィザード ----------
     private int wizardStep = 0;
+    private ScrollView wizardScroll;
 
     /** 新規インストール時に権限・初期設定を順番に案内する（全てスキップ可）。 */
     private void startWizard(int step) {
@@ -1077,6 +1078,11 @@ public class MainActivity extends Activity {
                 "6. ダイナミックアイランド風表示",
                 "7. ビジュアライザーの音の取り方",
                 "8. テーマを選ぶ",
+                "9. 見た目のオプション全部",
+                "10. 表示・歌詞・ビジュアライザー",
+                "11. 操作・常時オン・スリープ",
+                "12. アイランド・自動表示の詳細",
+                "13. 実験的機能（他の折りたたみスマホ）",
                 "セットアップ完了",
         };
         String[] descs = {
@@ -1087,7 +1093,12 @@ public class MainActivity extends Activity {
                 "閉じた状態でカバー画面を点けたら自動で表示できます。「他のアプリの上に表示」許可が必要です。Shizuku許可済みならシェル権限でカバー画面へ直接起動を試みます（Good Lockなし運用の要です）。",
                 "他アプリ使用中に上部へ黒いピルを表示できます。常時表示には重ねて表示の許可が必要です。",
                 "既定はシミュレーションです。実音声に反応させたい場合は Shizuku（マイク不要）かマイク許可を選べます。あとから設定でも変えられます。",
-                "見た目のテーマを選んでください。ジャケット連動カラーも設定で変えられます。",
+                "見た目のテーマを選んでください。次の画面から、設定にあるオプションを全部まとめて選べます。",
+                "アクセントカラー、背景、ボタンの質感・形・サイズ、曲名の大きさ、進行バーをまとめて選べます。全部スキップしても既定のまま使えます。",
+                "表示項目、歌詞ボタン、ビジュアライザーの形と個人調整、時計の表示をまとめて選べます。",
+                "ジェスチャー、触覚、常時オン風モード、スリープタイマー、シェイクで次の曲などをまとめて選べます。",
+                "アイランドの詳細（出す場所・位置・サイズ）と自動表示の詳細をまとめて選べます。",
+                "Galaxy Z Flip以外の折りたたみスマホ向けの実験的な設定です（実機未確認）。Flipの人は既定のまま次へ進んでください。",
                 "おつかれさまでした。設定はあとからいつでも変更できます。初回セットアップは設定から再実行もできます。",
         };
         int total = titles.length;
@@ -1126,8 +1137,10 @@ public class MainActivity extends Activity {
         }
 
         ScrollView scroll = new ScrollView(this);
+        wizardScroll = scroll;
         LinearLayout options = new LinearLayout(this);
         options.setOrientation(LinearLayout.VERTICAL);
+        options.setPadding(0, 0, 0, dp(12));
         scroll.addView(options);
         panel.addView(scroll, new LinearLayout.LayoutParams(
                 LinearLayout.LayoutParams.MATCH_PARENT, 0, 1f));
@@ -1212,6 +1225,16 @@ public class MainActivity extends Activity {
                             buildWizardStep();
                         });
             }
+        } else if (wizardStep == 8) {
+            buildWizardAppearanceOptions(options);
+        } else if (wizardStep == 9) {
+            buildWizardDisplayOptions(options);
+        } else if (wizardStep == 10) {
+            buildWizardOperationOptions(options);
+        } else if (wizardStep == 11) {
+            buildWizardIslandAutoOptions(options);
+        } else if (wizardStep == 12) {
+            buildWizardExperimentalOptions(options);
         }
 
         // 次へ / スキップ / 戻る
@@ -1279,6 +1302,547 @@ public class MainActivity extends Activity {
                 LinearLayout.LayoutParams.MATCH_PARENT, dp(46));
         lp.setMargins(0, dp(8), 0, 0);
         parent.addView(b, lp);
+    }
+
+    /** ウィザードのオプション画面をスクロール位置を保って再構築する。 */
+    private void rebuildWizardKeepingScroll() {
+        int y = wizardScroll != null ? wizardScroll.getScrollY() : 0;
+        buildWizardStep();
+        if (wizardScroll != null) wizardScroll.post(() -> wizardScroll.scrollTo(0, y));
+    }
+
+    private void wizardNote(LinearLayout parent, String text) {
+        TextView t = tv(text, 11, 0xCCFFFFFF, false);
+        t.setGravity(Gravity.LEFT);
+        parent.addView(t);
+    }
+
+    /** 9. 見た目のオプション全部（機種モード・テーマ・色・背景・ボタン等）。 */
+    private void buildWizardAppearanceOptions(LinearLayout options) {
+        options.addView(sectionLabel("機種モード"));
+        int curMode = Prefs.deviceMode(this);
+        addChips(options, new String[]{"Flip5/6/7", "Flip4以前", "その他"},
+                curMode < 0 ? 0 : curMode, idx -> {
+                    Prefs.setDeviceMode(this, idx);
+                    compactMode = idx == Prefs.MODE_FLIP4;
+                    applyAppearance();
+                    if (lastW > 0 && lastH > 0) applyWindowShape(lastW, lastH);
+                    rebuildWizardKeepingScroll();
+                });
+        options.addView(sectionLabel("テーマ"));
+        String[] themeNames = new String[Appearance.THEMES.length];
+        for (int i = 0; i < themeNames.length; i++) {
+            themeNames[i] = Appearance.THEMES[i].name;
+        }
+        addChips(options, themeNames, Prefs.theme(this), idx -> {
+            Prefs.setTheme(this, idx);
+            Prefs.setAccent(this, -1);
+            applyAppearance();
+            rebuildWizardKeepingScroll();
+        });
+        options.addView(sectionLabel("アクセントカラー"));
+        addToggle(options, "ジャケット連動カラー", Prefs.artAccent(this), c -> {
+            Prefs.setArtAccent(this, c);
+            applyAppearance();
+            rebuildWizardKeepingScroll();
+        });
+        LinearLayout swRow = new LinearLayout(this);
+        swRow.setOrientation(LinearLayout.HORIZONTAL);
+        swRow.setGravity(Gravity.CENTER);
+        for (int i = 0; i < Appearance.ACCENTS.length; i++) {
+            final int idx = i;
+            FrameLayout cell = new FrameLayout(this);
+            View dot = new View(this);
+            boolean sel = Prefs.accent(this) == idx;
+            dot.setBackground(Appearance.oval(Appearance.ACCENTS[i],
+                    sel ? dp(3) : dp(1), sel ? Color.WHITE : 0x44FFFFFF));
+            FrameLayout.LayoutParams dLp =
+                    new FrameLayout.LayoutParams(dp(36), dp(36));
+            dLp.gravity = Gravity.CENTER;
+            cell.addView(dot, dLp);
+            if (sel) {
+                TextView check = tv("✓", 16, Color.WHITE, true);
+                check.setShadowLayer(dp(2), 0, dp(1), 0xB3000000);
+                cell.addView(check, new FrameLayout.LayoutParams(
+                        FrameLayout.LayoutParams.MATCH_PARENT,
+                        FrameLayout.LayoutParams.MATCH_PARENT));
+            }
+            cell.setContentDescription(Appearance.ACCENT_NAMES[i]);
+            cell.setAlpha(Prefs.artAccent(this) ? 0.38f : 1f);
+            cell.setOnClickListener(v -> {
+                Prefs.setArtAccent(this, false);
+                Prefs.setAccent(this, idx);
+                applyAppearance();
+                rebuildWizardKeepingScroll();
+            });
+            swRow.addView(cell, new LinearLayout.LayoutParams(0, dp(46), 1f));
+        }
+        options.addView(swRow);
+        wizardNote(options, Prefs.artAccent(this)
+                ? "曲のジャケットから色を自動で合わせます。下の色を選ぶと連動はOFFになります。"
+                : "テーマ既定に戻すにはテーマを選び直してください。");
+        options.addView(sectionLabel("背景"));
+        addChips(options,
+                new String[]{"ジャケット全面", "ジャケットぼかし", "グラデーション", "純黒"},
+                bgChipIndex(), idx -> {
+                    int[] styles = {3, 2, 1, 0};
+                    Prefs.setBgStyle(this, styles[idx]);
+                    applyAppearance();
+                    rebuildWizardKeepingScroll();
+                });
+        options.addView(sectionLabel("ボタンスタイル"));
+        addChips(options, new String[]{"標準", "ガラス", "リキッド"},
+                Prefs.btnStyle(this), idx -> {
+                    Prefs.setBtnStyle(this, idx);
+                    applyAppearance();
+                    rebuildWizardKeepingScroll();
+                });
+        options.addView(sectionLabel("ボタンの形"));
+        addChips(options, new String[]{"丸", "角丸四角"}, Prefs.btnShape(this), idx -> {
+            Prefs.setBtnShape(this, idx);
+            applyAppearance();
+            rebuildWizardKeepingScroll();
+        });
+        options.addView(sectionLabel("ボタンサイズ"));
+        addChips(options, new String[]{"小", "中", "大"}, Prefs.btnSize(this), idx -> {
+            Prefs.setBtnSize(this, idx);
+            applyAppearance();
+            rebuildWizardKeepingScroll();
+        });
+        options.addView(sectionLabel("曲名の大きさ"));
+        addChips(options, new String[]{"小", "中", "大"}, Prefs.titleSize(this), idx -> {
+            Prefs.setTitleSize(this, idx);
+            applyAppearance();
+            rebuildWizardKeepingScroll();
+        });
+        options.addView(sectionLabel("進行バーのスタイル"));
+        addChips(options, new String[]{"ウェーブ", "シンプル"},
+                Prefs.progressStyle(this), idx -> {
+                    Prefs.setProgressStyle(this, idx);
+                    applyAppearance();
+                    rebuildWizardKeepingScroll();
+                });
+    }
+
+    /** 10. 表示・歌詞・ビジュアライザーのオプション全部。 */
+    private void buildWizardDisplayOptions(LinearLayout options) {
+        options.addView(sectionLabel("表示項目"));
+        addToggle(options, "時計", Prefs.showClock(this), c -> {
+            Prefs.setShowClock(this, c); applyAppearance();
+        });
+        addToggle(options, "アーティスト名", Prefs.showArtist(this), c -> {
+            Prefs.setShowArtist(this, c); applyAppearance();
+        });
+        addToggle(options, "進行バー", Prefs.showSeek(this), c -> {
+            Prefs.setShowSeek(this, c); applyAppearance();
+        });
+        addToggle(options, "音量ボタン", Prefs.showVolume(this), c -> {
+            Prefs.setShowVolume(this, c); applyAppearance();
+        });
+        options.addView(sectionLabel("時計の表示"));
+        addChips(options, new String[]{"24時間", "12時間", "秒付き"},
+                Prefs.clockStyle(this), idx -> {
+                    Prefs.setClockStyle(this, idx);
+                    updateClock();
+                    rebuildWizardKeepingScroll();
+                });
+        options.addView(sectionLabel("歌詞"));
+        addToggle(options, "歌詞ボタンを使う", Prefs.lyricsEnabled(this), c -> {
+            Prefs.setLyricsEnabled(this, c);
+            applyAppearance();
+            rebuildWizardKeepingScroll();
+        });
+        if (Prefs.lyricsEnabled(this)) {
+            options.addView(tv("歌詞の文字サイズ", 13, 0xE6FFFFFF, false));
+            addChips(options, new String[]{"小", "中", "大"},
+                    Prefs.lyricsTextSize(this), idx -> {
+                        Prefs.setLyricsTextSize(this, idx);
+                        if (lyricsOpen) renderLyrics();
+                        rebuildWizardKeepingScroll();
+                    });
+        }
+        wizardNote(options, "上部の「歌詞」ボタンを押したときだけ、再生中の曲の歌詞を"
+                + "LRCLIB（lrclib.net）から取得して表示します。"
+                + "歌詞が登録されていない曲では見つかりません。");
+        options.addView(sectionLabel("オーディオビジュアライザー"));
+        addToggle(options, "ビジュアライザーを表示", Prefs.vizEnabled(this), c -> {
+            Prefs.setVizEnabled(this, c);
+            applyAppearance();
+            rebuildWizardKeepingScroll();
+        });
+        addChips(options, new String[]{"バー", "グロー", "両方"},
+                Prefs.vizStyle(this), idx -> {
+                    Prefs.setVizStyle(this, idx);
+                    applyAppearance();
+                    rebuildWizardKeepingScroll();
+                });
+        options.addView(sectionLabel("ビジュアライザーの形"));
+        addChips(options, new String[]{"バー", "円形"}, Prefs.vizShape(this), idx -> {
+            Prefs.setVizShape(this, idx);
+            applyAppearance();
+            rebuildWizardKeepingScroll();
+        });
+        options.addView(tv("音の取り方", 13, 0xE6FFFFFF, false));
+        addChips(options,
+                new String[]{"シミュレーション", "実音声（マイク）", "Shizuku（マイク不要）"},
+                Prefs.vizSource(this), idx -> {
+                    onVizSourceSelected(idx);
+                    rebuildWizardKeepingScroll();
+                });
+        addSliderRow(options, "ビジュアライザーの高さ", 30, 200,
+                Prefs.vizHeight(this), "%", v -> {
+                    Prefs.setVizHeight(this, v); applyAppearance();
+                });
+        addSliderRow(options, "ビジュアライザーの太さ", 30, 200,
+                Prefs.vizThick(this), "%", v -> {
+                    Prefs.setVizThick(this, v); applyAppearance();
+                });
+        addSliderRow(options, "ビジュアライザーの感度", 30, 200,
+                Prefs.vizSens(this), "%", v -> {
+                    Prefs.setVizSens(this, v); applyAppearance();
+                });
+        addSliderRow(options, "ビジュアライザーの濃さ", 30, 200,
+                Prefs.vizAlpha(this), "%", v -> {
+                    Prefs.setVizAlpha(this, v); applyAppearance();
+                });
+        addSliderRow(options, "ビジュアライザーの速度", 30, 200,
+                Prefs.vizSpeed(this), "%", v -> {
+                    Prefs.setVizSpeed(this, v); applyAppearance();
+                });
+    }
+
+    /** 11. 操作・常時オン・スリープ・おもろい機能のオプション全部。 */
+    private void buildWizardOperationOptions(LinearLayout options) {
+        options.addView(sectionLabel("操作"));
+        addToggle(options, "ジェスチャー操作", Prefs.gestures(this), c ->
+                Prefs.setGestures(this, c));
+        wizardNote(options, "ジャケット面を左スワイプで次の曲、右スワイプで前の曲、"
+                + "上下スワイプで音量、ダブルタップで再生／一時停止。");
+        addToggle(options, "触覚フィードバック", Prefs.haptics(this), c ->
+                Prefs.setHaptics(this, c));
+        options.addView(sectionLabel("常時オン風モード"));
+        addToggle(options, "無操作15秒で減光して常時表示", Prefs.aodMode(this), c -> {
+            Prefs.setAodMode(this, c);
+            if (c) resetAodIdleTimer();
+            else exitAodDim();
+        });
+        wizardNote(options, "SamsungのAODそのものではありません。この画面を表示中、"
+                + "無操作で暗くなり、焼き付き対策に表示位置が少しずつずれます。"
+                + "電池消費は増えます。");
+        addToggle(options, "Shizukuで常時オンを補助", Prefs.aodShizuku(this), c -> {
+            Prefs.setAodShizuku(this, c);
+            if (c) {
+                if (!Prefs.aodMode(this)) {
+                    Prefs.setAodMode(this, true);
+                    resetAodIdleTimer();
+                }
+                AutoShowService.start(this);
+                if (ShizukuHelper.isGranted(this)) {
+                    ShizukuHelper.applyAodAssist(this, msg ->
+                            runOnUiThread(() -> {
+                                toast(msg);
+                                rebuildWizardKeepingScroll();
+                            }));
+                } else {
+                    toast("Shizukuの許可が必要です");
+                    ShizukuHelper.requestPermission(this, msg ->
+                            runOnUiThread(() -> {
+                                if (ShizukuHelper.isGranted(this)) {
+                                    ShizukuHelper.applyAodAssist(this,
+                                            m2 -> runOnUiThread(() -> toast(m2)));
+                                } else {
+                                    toast(msg);
+                                }
+                                rebuildWizardKeepingScroll();
+                            }));
+                }
+            } else {
+                toast("常時オン補助をOFFにしました（システムAOD設定は戻しません）");
+            }
+            rebuildWizardKeepingScroll();
+        });
+        options.addView(sectionLabel("スリープタイマー"));
+        int[] sleepMins = {0, 15, 30, 45, 60};
+        long sleepRemain = Prefs.sleepEndMs(this) - System.currentTimeMillis();
+        int sleepSel = 0;
+        if (sleepRemain > 0) {
+            long remainMin = (sleepRemain + 59_999L) / 60_000L;
+            sleepSel = sleepMins.length - 1;
+            for (int i = 1; i < sleepMins.length; i++) {
+                if (remainMin <= sleepMins[i]) { sleepSel = i; break; }
+            }
+        }
+        addChips(options, new String[]{"OFF", "15分", "30分", "45分", "60分"},
+                sleepSel, idx -> {
+                    setSleepTimer(sleepMins[idx]);
+                    rebuildWizardKeepingScroll();
+                });
+        addToggle(options, "スリープ終了前にフェードアウト",
+                Prefs.sleepFade(this), c -> Prefs.setSleepFade(this, c));
+        options.addView(sectionLabel("おもろい機能"));
+        addToggle(options, "シェイクで次の曲", Prefs.shakeNext(this), c -> {
+            Prefs.setShakeNext(this, c);
+            toast(c ? "強く2回振ると次の曲へ（表示中のみ）"
+                    : "シェイク操作をOFFにしました");
+        });
+        wizardNote(options, "シェイクは誤爆防止のため強く2回振ったときだけ反応し、"
+                + "アプリ表示中のみ有効です。");
+        options.addView(sectionLabel("ナウプレ・リピート"));
+        addWizardAction(options, "ナウプレを共有（カード画像）",
+                this::shareNowPlaying);
+        addWizardAction(options, "リピートを切り替える", this::onRepeat);
+        wizardNote(options, "リピートは再生アプリ側が対応している場合のみ動作します。");
+    }
+
+    /** 12. アイランド・自動表示・Shizukuのオプション全部。 */
+    private void buildWizardIslandAutoOptions(LinearLayout options) {
+        options.addView(sectionLabel("アイランド表示"));
+        addChips(options, new String[]{"オフ", "アプリ内のみ", "常時表示"},
+                Prefs.islandMode(this), idx -> {
+                    Prefs.setIslandMode(this, idx);
+                    if (idx == 2) {
+                        if (canDrawOverlays()) {
+                            IslandService.start(this);
+                            toast("常時表示アイランドを有効にしました");
+                        } else {
+                            toast("「他のアプリの上に表示」の許可が必要です");
+                            openOverlaySettings();
+                        }
+                    } else {
+                        IslandService.stop(this);
+                    }
+                    applyAppearance();
+                    rebuildWizardKeepingScroll();
+                });
+        addToggle(options, "サブディスプレイではアイランドを出さない",
+                Prefs.islandHideOnCover(this), c -> {
+                    Prefs.setIslandHideOnCover(this, c);
+                    applyAppearance();
+                    IslandController.refreshAll();
+                });
+        addToggle(options, "アプリ内ではアイランドを出さない",
+                Prefs.islandHideInApp(this), c -> {
+                    Prefs.setIslandHideInApp(this, c);
+                    applyAppearance();
+                });
+        addToggle(options, "ステータスバーのメディア表示を隠す（Shizuku）",
+                Prefs.hideStatusMedia(this), c -> {
+                    Prefs.setHideStatusMedia(this, c);
+                    if (ShizukuHelper.isGranted(this)) {
+                        ShizukuHelper.setStatusMediaChipHidden(this, c,
+                                msg -> runOnUiThread(() -> toast(msg)));
+                    } else {
+                        toast("Shizukuの許可が必要です");
+                        ShizukuHelper.requestPermission(this, msg -> {
+                            if (ShizukuHelper.isGranted(this)) {
+                                ShizukuHelper.setStatusMediaChipHidden(
+                                        this, c,
+                                        m2 -> runOnUiThread(() -> toast(m2)));
+                            } else {
+                                runOnUiThread(() -> toast(msg));
+                            }
+                        });
+                    }
+                });
+        addToggle(options, "ステータスバーより上に表示（ユーザー補助）",
+                Prefs.islandAboveStatusBar(this), c -> {
+                    Prefs.setIslandAboveStatusBar(this, c);
+                    if (c && !IslandAccessibilityService.isConnected()) {
+                        if (ShizukuHelper.isGranted(this)) {
+                            ShizukuHelper.enableIslandAccessibility(this,
+                                    msg -> runOnUiThread(() -> toast(msg)));
+                        } else {
+                            toast("ユーザー補助で「FlipMusic JP "
+                                    + "アイランド表示」を有効化してください");
+                            try {
+                                startActivity(new Intent(
+                                        Settings.ACTION_ACCESSIBILITY_SETTINGS));
+                            } catch (Exception ignored) {}
+                        }
+                    }
+                });
+        boolean coverScreen = isCoverScreen();
+        options.addView(sectionLabel("アイランドの位置・サイズ（"
+                + (coverScreen ? "カバー画面" : "メイン画面") + "用）"));
+        addWizardAction(options, "インカメ位置に合わせる", () -> {
+            applyCameraPreset();
+            rebuildWizardKeepingScroll();
+        });
+        addToggle(options, "インカメ位置を自動認識する",
+                !coverScreen && Prefs.islandAutoPos(this), c -> {
+                    if (coverScreen) {
+                        toast("自動認識はメイン画面で設定してください");
+                        return;
+                    }
+                    Prefs.setIslandAutoPos(this, c);
+                    if (c) Prefs.setIslandCameraPill(this, true);
+                    applyIslandLayout();
+                    IslandController.refreshAll();
+                    previewIslandLayout();
+                    rebuildWizardKeepingScroll();
+                });
+        addSliderRow(options, "横位置", -220, 220,
+                Prefs.islandOffsetX(this, coverScreen), "", v -> {
+                    if (!coverScreen) Prefs.setIslandAutoPos(this, false);
+                    Prefs.setIslandOffsetX(this, coverScreen, v);
+                    applyIslandLayout();
+                    previewIslandLayout();
+                });
+        addSliderRow(options, "縦位置", -40, 400,
+                Prefs.islandOffsetY(this, coverScreen), "", v -> {
+                    if (!coverScreen) Prefs.setIslandAutoPos(this, false);
+                    Prefs.setIslandOffsetY(this, coverScreen, v);
+                    applyIslandLayout();
+                    previewIslandLayout();
+                });
+        addSliderRow(options, "サイズ", 40, 140,
+                Prefs.islandScalePct(this, coverScreen), "%", v -> {
+                    Prefs.setIslandScalePct(this, coverScreen, v);
+                    applyIslandLayout();
+                    previewIslandLayout();
+                });
+        addWizardAction(options, "アイランドの位置をリセット", () -> {
+            Prefs.resetIslandLayout(this, coverScreen);
+            if (!coverScreen) Prefs.setIslandAutoPos(this, false);
+            applyIslandLayout();
+            IslandController.refreshAll();
+            previewIslandLayout();
+            rebuildWizardKeepingScroll();
+        });
+        options.addView(sectionLabel("自動表示"));
+        addToggle(options, "カバー画面を点けたら自動で表示",
+                Prefs.autoShow(this), c -> {
+                    onAutoShowToggled(c);
+                    rebuildWizardKeepingScroll();
+                });
+        addToggle(options, "再生中のみ表示（おすすめ）",
+                Prefs.onlyPlaying(this), c -> Prefs.setOnlyPlaying(this, c));
+        addWizardAction(options, "「他のアプリの上に表示」を許可する",
+                this::openOverlaySettings);
+        options.addView(sectionLabel("Shizuku連携（任意）"));
+        TextView shizukuStatus = tv(ShizukuHelper.statusText(this),
+                13, 0xE6FFFFFF, false);
+        shizukuStatus.setGravity(Gravity.LEFT);
+        options.addView(shizukuStatus);
+        addWizardAction(options, ShizukuHelper.isGranted(this)
+                ? "カバー画面へ表示テスト" : "Shizukuの許可を求める", () -> {
+            if (ShizukuHelper.isGranted(this)) {
+                ShizukuHelper.launchOnCoverDisplay(this,
+                        msg -> runOnUiThread(() -> toast(msg)));
+            } else {
+                ShizukuHelper.requestPermission(this,
+                        msg -> runOnUiThread(() -> {
+                            toast(msg);
+                            rebuildWizardKeepingScroll();
+                        }));
+            }
+        });
+        if (ShizukuHelper.isGranted(this)) {
+            addWizardAction(options, "必要な権限をまとめて付与", () ->
+                    ShizukuHelper.grantSetupPermissions(this,
+                            msg -> runOnUiThread(() -> toast(msg))));
+        }
+    }
+
+    /** 13. 実験的機能（他の折りたたみスマホ）のオプション全部。 */
+    private void buildWizardExperimentalOptions(LinearLayout options) {
+        wizardNote(options, "Galaxy Z Flip以外の折りたたみスマホ向けです（実機未確認）。"
+                + "既定はFlip6向けのままです。スライダーを動かすと"
+                + "プロファイルは「カスタム」になります。");
+        options.addView(sectionLabel("機種プロファイル"));
+        addChips(options,
+                new String[]{"Galaxy Z Flip", "razr", "Mix Flip", "OPPO・vivo", "カスタム"},
+                Prefs.foldProfile(this), idx -> {
+                    Prefs.applyFoldProfile(this, idx);
+                    if (lastW > 0 && lastH > 0) applyWindowShape(lastW, lastH);
+                    IslandController.refreshAll();
+                    rebuildWizardKeepingScroll();
+                });
+        addSliderRow(options, "カバー判定の最大幅", 320, 640,
+                Prefs.coverMaxWidthDp(this), "dp", v -> {
+                    Prefs.setCoverMaxWidthDp(this, v);
+                    Prefs.setFoldProfile(this, 4);
+                    if (lastW > 0 && lastH > 0) applyWindowShape(lastW, lastH);
+                });
+        addSliderRow(options, "カバー判定の縦横比・下限", 40, 100,
+                Prefs.coverRatioMinPct(this), "%", v -> {
+                    Prefs.setCoverRatioMinPct(this, v);
+                    Prefs.setFoldProfile(this, 4);
+                    if (lastW > 0 && lastH > 0) applyWindowShape(lastW, lastH);
+                });
+        addSliderRow(options, "カバー判定の縦横比・上限", 100, 220,
+                Prefs.coverRatioMaxPct(this), "%", v -> {
+                    Prefs.setCoverRatioMaxPct(this, v);
+                    Prefs.setFoldProfile(this, 4);
+                    if (lastW > 0 && lastH > 0) applyWindowShape(lastW, lastH);
+                });
+        addSliderRow(options, "カバー画面の左右余白", 0, 40,
+                Prefs.coverSidePadDp(this), "dp", v -> {
+                    Prefs.setCoverSidePadDp(this, v);
+                    Prefs.setFoldProfile(this, 4);
+                    if (lastW > 0 && lastH > 0) applyWindowShape(lastW, lastH);
+                });
+        addSliderRow(options, "カバー画面の上余白", 0, 40,
+                Prefs.coverTopPadDp(this), "dp", v -> {
+                    Prefs.setCoverTopPadDp(this, v);
+                    Prefs.setFoldProfile(this, 4);
+                    if (lastW > 0 && lastH > 0) applyWindowShape(lastW, lastH);
+                });
+        addSliderRow(options, "カバー画面の下余白", 0, 48,
+                Prefs.coverBottomPadDp(this), "dp", v -> {
+                    Prefs.setCoverBottomPadDp(this, v);
+                    Prefs.setFoldProfile(this, 4);
+                    if (lastW > 0 && lastH > 0) applyWindowShape(lastW, lastH);
+                });
+        addSliderRow(options, "カメラ回避の右余白", 0, 90,
+                Prefs.cameraInsetDp(this), "dp", v -> {
+                    Prefs.setCameraInsetDp(this, v);
+                    Prefs.setFoldProfile(this, 4);
+                    if (lastW > 0 && lastH > 0) applyWindowShape(lastW, lastH);
+                });
+        addSliderRow(options, "閉じた判定のヒンジ角度", 20, 70,
+                Prefs.hingeClosedDeg(this), "度", v -> {
+                    Prefs.setHingeClosedDeg(this, v);
+                    Prefs.setFoldProfile(this, 4);
+                    IslandController.refreshAll();
+                });
+        addSliderRow(options, "開いた判定のヒンジ角度", 60, 120,
+                Prefs.hingeOpenDeg(this), "度", v -> {
+                    Prefs.setHingeOpenDeg(this, v);
+                    Prefs.setFoldProfile(this, 4);
+                    IslandController.refreshAll();
+                });
+        addSliderRow(options, "自動表示の折りたたみ角度", 20, 70,
+                Prefs.autoShowFoldDeg(this), "度", v -> {
+                    Prefs.setAutoShowFoldDeg(this, v);
+                    Prefs.setFoldProfile(this, 4);
+                });
+        addSliderRow(options, "カバー画面検出の最大幅", 600, 1600,
+                Prefs.coverDetectMaxWidthPx(this), "px", v -> {
+                    Prefs.setCoverDetectMaxWidthPx(this, v);
+                    Prefs.setFoldProfile(this, 4);
+                    IslandController.refreshAll();
+                });
+        addSliderRow(options, "カバー画面検出の縦横比上限", 100, 240,
+                Prefs.coverDetectRatioPct(this), "%", v -> {
+                    Prefs.setCoverDetectRatioPct(this, v);
+                    Prefs.setFoldProfile(this, 4);
+                    IslandController.refreshAll();
+                });
+        options.addView(sectionLabel("自動表示の判定方法"));
+        addChips(options,
+                new String[]{"標準", "ヒンジのみ", "カバー点灯のみ", "画面点灯のみ"},
+                Prefs.autoShowMode(this), idx -> {
+                    Prefs.setAutoShowMode(this, idx);
+                    rebuildWizardKeepingScroll();
+                });
+        addWizardAction(options, "実験的機能をFlip6向け既定に戻す", () -> {
+            Prefs.applyFoldProfile(this, 0);
+            Prefs.setAutoShowMode(this, 0);
+            if (lastW > 0 && lastH > 0) applyWindowShape(lastW, lastH);
+            IslandController.refreshAll();
+            rebuildWizardKeepingScroll();
+        });
     }
 
     // ---------- 見た目適用 ----------
