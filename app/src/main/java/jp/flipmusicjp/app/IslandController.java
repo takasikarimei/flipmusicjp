@@ -5,6 +5,7 @@ import android.content.Context;
 import android.content.Intent;
 import android.content.IntentFilter;
 import android.graphics.PixelFormat;
+import android.hardware.display.DisplayManager;
 import android.media.AudioManager;
 import android.media.session.MediaController;
 import android.media.session.MediaSessionManager;
@@ -82,6 +83,21 @@ final class IslandController {
 
     private final MediaSessionManager.OnActiveSessionsChangedListener sessionsListener =
             list -> watch();
+
+    /** 開閉でメイン／カバー画面が切り替わったら即座に表示へ反映する。 */
+    private final DisplayManager.DisplayListener displayListener =
+            new DisplayManager.DisplayListener() {
+                @Override public void onDisplayAdded(int displayId) {
+                    refreshNow();
+                }
+                @Override public void onDisplayRemoved(int displayId) {
+                    refreshNow();
+                }
+                @Override public void onDisplayChanged(int displayId) {
+                    refreshNow();
+                }
+            };
+    private boolean displayListenerRegistered = false;
 
     private final BroadcastReceiver receiver = new BroadcastReceiver() {
         @Override public void onReceive(Context context, Intent intent) {
@@ -178,6 +194,14 @@ final class IslandController {
                         MediaSessions.listenerComponent(context), handler);
             }
         } catch (Exception ignored) {}
+        try {
+            DisplayManager dm = (DisplayManager)
+                    context.getSystemService(Context.DISPLAY_SERVICE);
+            if (dm != null) {
+                dm.registerDisplayListener(displayListener, handler);
+                displayListenerRegistered = true;
+            }
+        } catch (Exception ignored) {}
         watch();
         handler.post(visibilityCheck);
     }
@@ -197,8 +221,9 @@ final class IslandController {
         if (island == null || islandLp == null) return;
         android.util.DisplayMetrics dm =
                 context.getResources().getDisplayMetrics();
-        boolean cover = dm.widthPixels > 0 && dm.widthPixels <= 900
-                && dm.heightPixels <= dm.widthPixels * 1.35f;
+        boolean cover = Displays.isCoverActive(context)
+                || (dm.widthPixels > 0 && dm.widthPixels <= 900
+                && dm.heightPixels <= dm.widthPixels * 1.35f);
         float density = dm.density;
         island.setUiScale(Prefs.islandScalePct(context, cover) / 100f);
         island.setCameraPill(!cover && Prefs.islandCameraPill(context));
@@ -225,6 +250,14 @@ final class IslandController {
             try { wm.removeView(island); } catch (Exception ignored) {}
             islandAdded = false;
             islandShown = false;
+        }
+        if (displayListenerRegistered) {
+            try {
+                DisplayManager dm = (DisplayManager)
+                        context.getSystemService(Context.DISPLAY_SERVICE);
+                if (dm != null) dm.unregisterDisplayListener(displayListener);
+            } catch (Exception ignored) {}
+            displayListenerRegistered = false;
         }
         if (receiverRegistered) {
             try { context.unregisterReceiver(receiver); }
@@ -301,7 +334,8 @@ final class IslandController {
 
     private void showEvent(String text, float volFrac) {
         if (island == null || MainActivity.isForeground()
-                || MainActivity.isSettingsOpen()) return;
+                || MainActivity.isSettingsOpen()
+                || Displays.islandHiddenOnCover(context)) return;
         updateVisibility();
         island.showEvent(text, volFrac);
         handler.removeCallbacks(collapseRunnable);
@@ -309,7 +343,7 @@ final class IslandController {
     }
 
     /**
-     * 前面がFlipMusic／画面OFFのときは隠す（二重表示・電池配慮）。
+     * 前面がFlipMusic／画面OFF／カバー画面（設定ON時）のときは隠す。
      * ユーザー補助側が表示を担当しているときは通常オーバーレイ側を隠す。
      */
     private void updateVisibility() {
@@ -326,6 +360,7 @@ final class IslandController {
         setIslandVisible(screenOn && !MainActivity.isForeground()
                 && !MainActivity.isSettingsOpen()
                 && Prefs.islandMode(context) == 2
+                && !Displays.islandHiddenOnCover(context)
                 && !a11yHandles);
     }
 

@@ -1073,7 +1073,10 @@ public class MainActivity extends Activity {
             // 設定シート表示中はアイランドを隠す（位置プレビュー中を除く）
             boolean sheetOpen = sheet != null
                     && sheet.getVisibility() == View.VISIBLE;
+            boolean hideOnCover = Prefs.islandHideOnCover(this)
+                    && isCoverScreen() && !islandPreviewing;
             island.setVisibility(Prefs.islandMode(this) == 0 || aodDimmed
+                    || hideOnCover
                     || (sheetOpen && !islandPreviewing)
                     ? View.GONE : View.VISIBLE);
         }
@@ -2302,6 +2305,14 @@ public class MainActivity extends Activity {
                 11, 0xA6FFFFFF, false);
         islandNote.setGravity(Gravity.LEFT);
         sheetContent.addView(islandNote);
+        addToggle(sheetContent, "サブディスプレイではアイランドを出さない",
+                Prefs.islandHideOnCover(this), c -> {
+                    Prefs.setIslandHideOnCover(this, c);
+                    applyAppearance();
+                    IslandController.refreshAll();
+                    toast(c ? "カバー画面ではアイランドを出しません"
+                            : "カバー画面でもアイランドを出します");
+                });
         // ステータスバーのメディアチップ（Now Bar）とアイランドの重なり対策
         addToggle(sheetContent, "ステータスバーのメディア表示を隠す（Shizuku）",
                 Prefs.hideStatusMedia(this), c -> {
@@ -3085,6 +3096,9 @@ public class MainActivity extends Activity {
     /** アイランドにイベント表示（数秒で収束）。アプリ内アイランド有効時のみ。 */
     private void islandEvent(String text, float volFrac) {
         if (island == null || Prefs.islandMode(this) == 0 || aodDimmed) return;
+        // サブディスプレイではアイランドを出さない（設定ON時、既定ON）
+        if (Prefs.islandHideOnCover(this) && isCoverScreen()
+                && !islandPreviewing) return;
         // 設定シート表示中はイベントでも出さない（位置プレビューを除く）
         if (sheet != null && sheet.getVisibility() == View.VISIBLE
                 && !islandPreviewing) return;
@@ -3098,7 +3112,10 @@ public class MainActivity extends Activity {
     private void showVolumeOverlay() {
         if (volumeOverlay == null || audio == null) return;
         // アイランド有効時は音量もアイランドで見せ、二重表示しない
-        if (Prefs.islandMode(this) != 0 && !aodDimmed && island != null) {
+        boolean islandUsable = Prefs.islandMode(this) != 0 && !aodDimmed
+                && island != null
+                && !(Prefs.islandHideOnCover(this) && isCoverScreen());
+        if (islandUsable) {
             int cur0 = audio.getStreamVolume(AudioManager.STREAM_MUSIC);
             int max0 = audio.getStreamMaxVolume(AudioManager.STREAM_MUSIC);
             float f0 = max0 <= 0 ? 0f : (float) cur0 / (float) max0;

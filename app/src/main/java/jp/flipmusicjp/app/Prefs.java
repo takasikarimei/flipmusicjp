@@ -319,6 +319,18 @@ final class Prefs {
         putBool(c, "island_above_status_bar", v);
     }
 
+    /**
+     * サブディスプレイ（カバー画面）ではアイランドを出さない（v5.2.7、既定ON）。
+     * アプリ内・常時表示・ユーザー補助オーバーレイすべて対象。
+     * OFFにすると従来どおりカバー画面でも表示する。
+     */
+    static boolean islandHideOnCover(Context c) {
+        return getBool(c, "island_hide_on_cover", true);
+    }
+    static void setIslandHideOnCover(Context c, boolean v) {
+        putBool(c, "island_hide_on_cover", v);
+    }
+
     /** シェイクで次の曲（既定OFF。誤爆防止のため明示ONのみ）。 */
     static boolean shakeNext(Context c) { return getBool(c, "shake_next", false); }
     static void setShakeNext(Context c, boolean v) { putBool(c, "shake_next", v); }
