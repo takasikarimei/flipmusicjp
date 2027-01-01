@@ -13,6 +13,7 @@ import android.os.Build;
 import android.os.Handler;
 import android.os.Looper;
 import android.os.PowerManager;
+import android.os.SystemClock;
 import android.view.Gravity;
 import android.view.WindowManager;
 
@@ -61,6 +62,9 @@ final class IslandController {
     private MediaController watched;
     private String lastTitle = "";
     private boolean lastPlaying = false;
+    // 一時停止直後の猶予（この時刻までは「一時停止」表示を残す）
+    private long pauseGraceUntilMs = 0L;
+    private final Runnable graceHideRunnable = this::updateVisibility;
     // 同一曲のジャケットBitmapを使い回す（メタデータ通知のたびに
     // 別コピーが届いてポップ／再生成が繰り返されるのを防ぐ）
     private android.graphics.Bitmap lastArt;
@@ -398,6 +402,15 @@ final class IslandController {
             island.setProgress(MediaSessions.positionOf(mc),
                     MediaSessions.durationOf(mc));
         }
+        if (playing) {
+            pauseGraceUntilMs = 0L;
+            handler.removeCallbacks(graceHideRunnable);
+        } else if (lastPlaying) {
+            // 一時停止直後だけ短く残し、猶予が切れたら確実に消す
+            pauseGraceUntilMs = SystemClock.uptimeMillis() + 2500L;
+            handler.removeCallbacks(graceHideRunnable);
+            handler.postDelayed(graceHideRunnable, 2600L);
+        }
         boolean titleChanged = title != null && !title.equals(lastTitle)
                 && !lastTitle.isEmpty();
         if (metadataChanged && titleChanged) {
@@ -423,6 +436,7 @@ final class IslandController {
     }
 
     private void showEvent(String text, float volFrac) {
+        if (!playingGate()) return;
         if (island == null || MainActivity.isForeground()
                 || MainActivity.isSettingsOpen()
                 || Displays.islandHiddenOnCover(context)) return;
@@ -451,11 +465,20 @@ final class IslandController {
                 != WindowManager.LayoutParams.TYPE_ACCESSIBILITY_OVERLAY
                 && Prefs.islandAboveStatusBar(context)
                 && IslandAccessibilityService.isConnected();
-        return screenOn && !MainActivity.isForeground()
+        return screenOn && playingGate() && !MainActivity.isForeground()
                 && !MainActivity.isSettingsOpen()
                 && Prefs.islandMode(context) == 2
                 && !Displays.islandHiddenOnCover(context)
                 && !a11yHandles;
+    }
+
+    /** 再生中のみ表示（設定ON時）。一時停止直後の猶予中だけ通す。 */
+    private boolean playingGate() {
+        if (!Prefs.islandOnlyPlaying(context)) return true;
+        MediaController mc = watched != null
+                ? watched : MediaSessions.pick(context);
+        if (MediaSessions.isPlaying(mc)) return true;
+        return SystemClock.uptimeMillis() < pauseGraceUntilMs;
     }
 
     /**

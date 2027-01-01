@@ -105,6 +105,22 @@ public class MainActivity extends Activity {
     private LinearLayout volumeRow, seekBox, topRow;
     private IslandView island;
     private boolean islandPreviewing = false;
+    // 一時停止直後の猶予（この時刻までは「一時停止」表示を残す）
+    private long islandPauseGraceUntilMs = 0L;
+    private final Runnable islandGraceHideRunnable = () -> {
+        if (!this.playing && island != null && !islandPreviewing
+                && Prefs.islandOnlyPlaying(this)) {
+            island.collapse();
+            island.setVisibility(View.GONE);
+        }
+    };
+
+    /** 再生中のみ表示（設定ON時）。位置プレビュー中は例外。 */
+    private boolean islandPlayingGate() {
+        if (islandPreviewing || !Prefs.islandOnlyPlaying(this)) return true;
+        return playing
+                || SystemClock.uptimeMillis() < islandPauseGraceUntilMs;
+    }
     private final Runnable collapseIslandRunnable = this::collapseIsland;
 
     private void collapseIsland() {
@@ -1202,6 +1218,12 @@ public class MainActivity extends Activity {
                             buildWizardStep();
                         });
             }
+            addToggle(options, "再生中のみアイランドを表示",
+                    Prefs.islandOnlyPlaying(this), c -> {
+                        Prefs.setIslandOnlyPlaying(this, c);
+                        applyAppearance();
+                        IslandController.refreshAll();
+                    });
         } else if (wizardStep == 2) {
             addWizardAction(options, "Shizukuの許可を求める", () ->
                     ShizukuHelper.requestPermission(this,
@@ -1644,6 +1666,12 @@ public class MainActivity extends Activity {
                     Prefs.setIslandHideInApp(this, c);
                     applyAppearance();
                 });
+        addToggle(options, "再生中のみアイランドを表示",
+                Prefs.islandOnlyPlaying(this), c -> {
+                    Prefs.setIslandOnlyPlaying(this, c);
+                    applyAppearance();
+                    IslandController.refreshAll();
+                });
         addToggle(options, "ステータスバーのメディア表示を隠す（Shizuku）",
                 Prefs.hideStatusMedia(this), c -> {
                     Prefs.setHideStatusMedia(this, c);
@@ -2020,7 +2048,7 @@ public class MainActivity extends Activity {
             boolean hideInApp = Prefs.islandHideInApp(this)
                     && !islandPreviewing;
             island.setVisibility(Prefs.islandMode(this) == 0 || aodDimmed
-                    || hideOnCover || hideInApp
+                    || hideOnCover || hideInApp || !islandPlayingGate()
                     || (sheetOpen && !islandPreviewing)
                     ? View.GONE : View.VISIBLE);
         }
@@ -3871,6 +3899,14 @@ public class MainActivity extends Activity {
                     toast(c ? "アプリ内ではアイランドを出しません"
                             : "アプリ内でもアイランドを出します");
                 });
+        addToggle(sheetContent, "再生中のみアイランドを表示",
+                Prefs.islandOnlyPlaying(this), c -> {
+                    Prefs.setIslandOnlyPlaying(this, c);
+                    applyAppearance();
+                    IslandController.refreshAll();
+                    toast(c ? "再生中のみアイランドを出します"
+                            : "非再生時もアイランドを出します");
+                });
         TextView coverDiag = tv(Displays.diagnostics(this),
                 11, 0xCCFFFFFF, false);
         coverDiag.setGravity(Gravity.LEFT);
@@ -5137,6 +5173,14 @@ public class MainActivity extends Activity {
     private void showState(PlaybackState s) {
         boolean wasPlaying = playing;
         playing = s != null && s.getState() == PlaybackState.STATE_PLAYING;
+        if (playing) {
+            islandPauseGraceUntilMs = 0L;
+            handler.removeCallbacks(islandGraceHideRunnable);
+        } else if (wasPlaying) {
+            islandPauseGraceUntilMs = SystemClock.uptimeMillis() + 2500L;
+            handler.removeCallbacks(islandGraceHideRunnable);
+            handler.postDelayed(islandGraceHideRunnable, 2600L);
+        }
         playBtn.setPlaying(playing);
         if (island != null) island.setPlaying(playing);
         if (wasPlaying != playing && resumed && !currentTitle.isEmpty()) {
@@ -5351,6 +5395,7 @@ public class MainActivity extends Activity {
     /** アイランドにイベント表示（数秒で収束）。アプリ内アイランド有効時のみ。 */
     private void islandEvent(String text, float volFrac) {
         if (island == null || Prefs.islandMode(this) == 0 || aodDimmed) return;
+        if (!islandPlayingGate()) return;
         // アプリ内ではアイランドを出さない（設定ON時、既定ON）
         if (Prefs.islandHideInApp(this) && !islandPreviewing) return;
         // サブディスプレイではアイランドを出さない（設定ON時、既定ON）
@@ -5359,6 +5404,7 @@ public class MainActivity extends Activity {
         // 設定シート表示中はイベントでも出さない（位置プレビューを除く）
         if (sheet != null && sheet.getVisibility() == View.VISIBLE
                 && !islandPreviewing) return;
+        island.setVisibility(View.VISIBLE);
         island.setTrack(currentArt, currentTitle, currentArtist, playing,
                 displayedAccent != 0 ? displayedAccent : targetAccent());
         island.showEvent(text, volFrac);
@@ -5370,6 +5416,7 @@ public class MainActivity extends Activity {
         if (volumeOverlay == null || audio == null) return;
         // アイランド有効時は音量もアイランドで見せ、二重表示しない
         boolean islandUsable = Prefs.islandMode(this) != 0 && !aodDimmed
+                && islandPlayingGate()
                 && island != null && !Prefs.islandHideInApp(this)
                 && !(Prefs.islandHideOnCover(this) && isCoverScreen());
         if (islandUsable) {
@@ -5933,6 +5980,7 @@ public class MainActivity extends Activity {
         visualizer.setDimmed(false);
         if (resumed) registerAccel();
         if (island != null && Prefs.islandMode(this) != 0
+                && islandPlayingGate()
                 && !Displays.islandHiddenOnCover(this)) {
             island.setVisibility(View.VISIBLE);
         }

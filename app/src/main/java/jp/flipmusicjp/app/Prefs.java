@@ -423,6 +423,19 @@ final class Prefs {
         putBool(c, "island_hide_in_app", v);
     }
 
+    /**
+     * 再生中のみアイランドを表示（v5.2.28、既定ON）。
+     * 一時停止・停止・セッションなしでは出さず、音量・充電等の
+     * イベントでも出さない（一時停止直後の短い猶予のみ例外）。
+     * OFFで従来どおり非再生時も表示する。
+     */
+    static boolean islandOnlyPlaying(Context c) {
+        return getBool(c, "island_only_playing", true);
+    }
+    static void setIslandOnlyPlaying(Context c, boolean v) {
+        putBool(c, "island_only_playing", v);
+    }
+
     /** シェイクで次の曲（既定OFF。誤爆防止のため明示ONのみ）。 */
     static boolean shakeNext(Context c) { return getBool(c, "shake_next", false); }
     static void setShakeNext(Context c, boolean v) { putBool(c, "shake_next", v); }
