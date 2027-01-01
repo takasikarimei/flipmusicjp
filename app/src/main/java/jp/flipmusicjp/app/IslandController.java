@@ -177,6 +177,12 @@ final class IslandController {
                     WindowManager.LayoutParams
                             .LAYOUT_IN_DISPLAY_CUTOUT_MODE_ALWAYS;
         }
+        if (Build.VERSION.SDK_INT >= 30) {
+            // WindowManagerにインセット分を二重に引かせない
+            // （位置は画面座標で自前計算するため）
+            islandLp.setFitInsetsTypes(0);
+            islandLp.setFitInsetsSides(0);
+        }
         islandLp.gravity = Gravity.TOP | Gravity.CENTER_HORIZONTAL;
         applyIslandLayout();
         // ウィンドウを事前に追加しておき、表示切替は可視性だけで行う
@@ -240,27 +246,28 @@ final class IslandController {
                 && dm.heightPixels <= dm.widthPixels
                         * ((Prefs.coverDetectRatioPct(context) - 5) / 100f));
         float density = dm.density;
-        island.setUiScale(Prefs.islandScalePct(context, cover) / 100f);
-        island.setCameraPill(!cover && Prefs.islandCameraPill(context));
-        // インカメ実寸が取れれば空白幅へ反映（取れなければ既定40dp）
-        try {
-            if (Build.VERSION.SDK_INT >= 28) {
-                android.view.WindowInsets wi = island.getRootWindowInsets();
-                if (wi != null && wi.getDisplayCutout() != null) {
-                    for (android.graphics.Rect r
-                            : wi.getDisplayCutout().getBoundingRects()) {
-                        if (r != null && r.width() > 0
-                                && r.top <= 80 * density) {
-                            island.setCameraBlankDp(r.width() / density);
-                            break;
-                        }
-                    }
+        int scalePct = Prefs.islandScalePct(context, cover);
+        island.setUiScale(scalePct / 100f);
+        boolean autoPos = !cover && Prefs.islandAutoPos(context);
+        island.setCameraPill(!cover
+                && (Prefs.islandCameraPill(context) || autoPos));
+        int offsetX = Prefs.islandOffsetX(context, cover);
+        int offsetY = Prefs.islandOffsetY(context, cover);
+        if (!cover) {
+            // オーバーレイはカットアウト情報を直接取れないことがあるため、
+            // アプリ側で実測して保存した結果も材料にする（IslandPosition）。
+            IslandPosition.Result cam =
+                    IslandPosition.detect(context, island);
+            if (cam != null && cam.confidence >= 40) {
+                island.setCameraBlankDp(cam.widthDp());
+                if (autoPos) {
+                    offsetX = cam.offsetXDp();
+                    offsetY = cam.offsetYDp(scalePct);
                 }
             }
-        } catch (Exception ignored) {}
-        int nx = Math.round(Prefs.islandOffsetX(context, cover) * density);
-        int ny = Math.round(
-                (8 + Prefs.islandOffsetY(context, cover)) * density);
+        }
+        int nx = Math.round(offsetX * density);
+        int ny = Math.round((8 + offsetY) * density);
         if (nx != lastLpX || ny != lastLpY) {
             lastLpX = nx;
             lastLpY = ny;

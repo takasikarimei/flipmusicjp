@@ -132,8 +132,6 @@ public class MainActivity extends Activity {
     private FrameLayout modeOverlay;
     private int modeSelection = 0;
     private int insetL = 0, insetT = 0, insetR = 0, insetB = 0;
-    /** インカメ（表示カットアウト）の矩形。インカメ位置プリセット用。 */
-    private android.graphics.Rect cutoutRect = null;
     private int lastW = 0, lastH = 0;
     private Bitmap currentArt = null;
     // ジャケット高解像度化（曲ごとに背景スレッドで処理しキャッシュ）
@@ -727,7 +725,11 @@ public class MainActivity extends Activity {
             }
             if (Build.VERSION.SDK_INT >= 28 && insets.getDisplayCutout() != null) {
                 android.view.DisplayCutout cut = insets.getDisplayCutout();
-                cutoutRect = pickTopCutout(cut);
+                // インカメ位置を再検出して自動配置へ反映する
+                // （回転・折りたたみで古い座標を使い回さない）
+                if (island != null && Prefs.islandAutoPos(this)) {
+                    island.post(this::applyIslandLayout);
+                }
                 insetL = Math.max(insetL, cut.getSafeInsetLeft());
                 insetT = Math.max(insetT, cut.getSafeInsetTop());
                 insetR = Math.max(insetR, cut.getSafeInsetRight());
@@ -2908,14 +2910,52 @@ public class MainActivity extends Activity {
                 11, 0xCCFFFFFF, false);
         cameraNote.setGravity(Gravity.LEFT);
         sheetContent.addView(cameraNote);
+        addToggle(sheetContent, "インカメ位置を自動認識する",
+                !coverScreen && Prefs.islandAutoPos(this), c -> {
+                    if (coverScreen) {
+                        toast("自動認識はメイン画面で設定してください");
+                        return;
+                    }
+                    Prefs.setIslandAutoPos(this, c);
+                    if (c) Prefs.setIslandCameraPill(this, true);
+                    applyIslandLayout();
+                    IslandController.refreshAll();
+                    previewIslandLayout();
+                    rebuildSettingsKeepingScroll();
+                });
+        // 自動検出の診断（ずれ確認用。実機で見てほしい情報）
+        String camDiag;
+        if (coverScreen) {
+            camDiag = "自動検出診断: カバー画面では検出しません"
+                    + "（メイン画面で開くと表示されます）";
+        } else {
+            IslandPosition.Result cam =
+                    IslandPosition.detect(this, island);
+            camDiag = "自動検出診断: " + cam.diagnostics()
+                    + "\n適用: " + (Prefs.islandAutoPos(this)
+                            ? "自動認識（横" + cam.offsetXDp()
+                                    + " / 縦" + cam.offsetYDp(
+                                            Prefs.islandScalePct(this, false))
+                                    + "dp）"
+                            : "手動設定（横"
+                                    + Prefs.islandOffsetX(this, false)
+                                    + " / 縦"
+                                    + Prefs.islandOffsetY(this, false)
+                                    + "dp）");
+        }
+        TextView camDiagView = tv(camDiag, 11, 0xCCFFFFFF, false);
+        camDiagView.setGravity(Gravity.LEFT);
+        sheetContent.addView(camDiagView);
         addSliderRow(sheetContent, "横位置", -220, 220,
                 Prefs.islandOffsetX(this, coverScreen), "", v -> {
+                    if (!coverScreen) Prefs.setIslandAutoPos(this, false);
                     Prefs.setIslandOffsetX(this, coverScreen, v);
                     applyIslandLayout();
                     previewIslandLayout();
                 });
         addSliderRow(sheetContent, "縦位置", -40, 400,
                 Prefs.islandOffsetY(this, coverScreen), "", v -> {
+                    if (!coverScreen) Prefs.setIslandAutoPos(this, false);
                     Prefs.setIslandOffsetY(this, coverScreen, v);
                     applyIslandLayout();
                     previewIslandLayout();
@@ -2934,7 +2974,9 @@ public class MainActivity extends Activity {
         styleLiquid(islandResetBtn, false);
         islandResetBtn.setOnClickListener(v -> {
             Prefs.resetIslandLayout(this, coverScreen);
+            if (!coverScreen) Prefs.setIslandAutoPos(this, false);
             applyIslandLayout();
+            IslandController.refreshAll();
             previewIslandLayout();
             rebuildSettingsKeepingScroll();
         });
@@ -4056,12 +4098,24 @@ public class MainActivity extends Activity {
     private void applyIslandLayout() {
         if (island == null) return;
         boolean cover = isCoverScreen();
-        island.setUiScale(Prefs.islandScalePct(this, cover) / 100f);
-        island.setCameraPill(!cover && Prefs.islandCameraPill(this));
-        android.graphics.Rect camRect = detectCameraRect();
-        if (camRect != null) {
-            island.setCameraBlankDp(camRect.width()
-                    / getResources().getDisplayMetrics().density);
+        int scalePct = Prefs.islandScalePct(this, cover);
+        island.setUiScale(scalePct / 100f);
+        boolean autoPos = !cover && Prefs.islandAutoPos(this);
+        island.setCameraPill(!cover
+                && (Prefs.islandCameraPill(this) || autoPos));
+        int offsetX = Prefs.islandOffsetX(this, cover);
+        int offsetY = Prefs.islandOffsetY(this, cover);
+        if (!cover) {
+            IslandPosition.Result cam = IslandPosition.detect(this, island);
+            if (cam != null && cam.confidence >= 40) {
+                island.setCameraBlankDp(cam.widthDp());
+                if (autoPos) {
+                    // 手動設定より自動認識を優先するのは自動ONのときだけ。
+                    // スライダーを手で動かすと自動はOFFになる。
+                    offsetX = cam.offsetXDp();
+                    offsetY = cam.offsetYDp(scalePct);
+                }
+            }
         }
         FrameLayout.LayoutParams lp =
                 (FrameLayout.LayoutParams) island.getLayoutParams();
@@ -4070,80 +4124,39 @@ public class MainActivity extends Activity {
         // 横ずれはmarginではなくtranslationで（中央寄せの計算に
         // 引きずられず、指定dpぶん正確にずらすため）
         lp.leftMargin = 0;
-        lp.topMargin = dp(8 + Prefs.islandOffsetY(this, cover));
+        lp.topMargin = dp(8 + offsetY);
         island.setLayoutParams(lp);
-        island.setTranslationX(dp(Prefs.islandOffsetX(this, cover)));
-    }
-
-    /** カットアウト矩形群から画面上部のインカメらしいものを選ぶ。 */
-    private android.graphics.Rect pickTopCutout(
-            android.view.DisplayCutout cut) {
-        if (cut == null || Build.VERSION.SDK_INT < 28) return null;
-        android.graphics.Rect best = null;
-        for (android.graphics.Rect r : cut.getBoundingRects()) {
-            if (r == null || r.width() <= 0 || r.height() <= 0) continue;
-            // 上端付近にあるものだけ（下部や側面の切り欠きは除外）
-            if (r.top > dp(80)) continue;
-            if (best == null || r.top < best.top) best = new android.graphics.Rect(r);
-        }
-        return best;
-    }
-
-    /** インカメ位置を検出する。取れなければnull。 */
-    private android.graphics.Rect detectCameraRect() {
-        if (cutoutRect != null) return cutoutRect;
-        try {
-            if (Build.VERSION.SDK_INT >= 28) {
-                WindowInsets wi = getWindow().getDecorView()
-                        .getRootWindowInsets();
-                if (wi != null) {
-                    android.graphics.Rect r = pickTopCutout(wi.getDisplayCutout());
-                    if (r != null) { cutoutRect = r; return r; }
-                }
-            }
-            if (Build.VERSION.SDK_INT >= 30) {
-                WindowManager wm = (WindowManager)
-                        getSystemService(Context.WINDOW_SERVICE);
-                if (wm != null) {
-                    WindowInsets wi = wm.getCurrentWindowMetrics()
-                            .getWindowInsets();
-                    android.graphics.Rect r = pickTopCutout(wi.getDisplayCutout());
-                    if (r != null) { cutoutRect = r; return r; }
-                }
-            }
-        } catch (Exception ignored) {}
-        return null;
+        island.setTranslationX(dp(offsetX));
     }
 
     /**
      * インカメ位置プリセット（メイン画面のみ）。
      * アイランド中心がフロントカメラ中心に合うよう位置を自動設定し、
      * 通常時ピルを小さくしてカメラと一体化させる。
+     * 以後は自動位置認識が回転・画面切替でも合わせ直す。
      */
     private void applyCameraPreset() {
         if (isCoverScreen()) {
             toast("インカメ位置はメイン画面で設定してください");
             return;
         }
-        android.graphics.Rect r = detectCameraRect();
-        if (r == null) {
+        IslandPosition.Result cam = IslandPosition.detect(this, island);
+        if (cam == null || cam.confidence < 40) {
             toast("インカメ位置を検出できませんでした。"
                     + "スライダーで手動で合わせてください");
             return;
         }
-        android.util.DisplayMetrics dm = getResources().getDisplayMetrics();
-        float density = dm.density;
         int scalePct = 90;
-        float smallHdp = 32f * scalePct / 100f; // cameraPill時の通常時高さ
-        int offsetX = Math.round((r.centerX() - dm.widthPixels / 2f) / density);
-        int offsetY = Math.round(r.centerY() / density - smallHdp / 2f - 8f);
         Prefs.setIslandScalePct(this, false, scalePct);
-        Prefs.setIslandOffsetX(this, false, offsetX);
-        Prefs.setIslandOffsetY(this, false, offsetY);
+        Prefs.setIslandOffsetX(this, false, cam.offsetXDp());
+        Prefs.setIslandOffsetY(this, false, cam.offsetYDp(scalePct));
         Prefs.setIslandCameraPill(this, true);
+        Prefs.setIslandAutoPos(this, true);
         applyIslandLayout();
+        IslandController.refreshAll();
         previewIslandLayout();
-        toast("インカメ位置に合わせました");
+        toast("インカメ位置に合わせました（信頼度"
+                + cam.confidence + "%）");
         rebuildSettingsKeepingScroll();
     }
 

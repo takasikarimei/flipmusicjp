@@ -306,6 +306,66 @@ final class Prefs {
     }
 
     /**
+     * アイランド自動位置認識（v5.2.22、メイン画面のみ）。
+     * ONのとき検出したインカメ中心へ自動で合わせ続ける
+     * （回転・画面切替でも再検出）。スライダーを手で動かすと
+     * 自動でOFFになり、手動設定が優先される。
+     * 未設定の既存ユーザーは、インカメプリセット使用中ならON扱い。
+     */
+    static boolean islandAutoPos(Context c) {
+        if (sp(c).contains("island_auto_pos_main")) {
+            return getBool(c, "island_auto_pos_main", false);
+        }
+        return islandCameraPill(c);
+    }
+    static void setIslandAutoPos(Context c, boolean v) {
+        putBool(c, "island_auto_pos_main", v);
+    }
+
+    /** 実測したインカメ矩形を保存し、オーバーレイ側と共有する。 */
+    static void saveDetectedCamera(Context c, IslandPosition.Result r) {
+        if (r == null || r.rectPx == null || r.estimated) return;
+        SharedPreferences s = sp(c);
+        if (s.getInt("cam_rect_l", -1) == r.rectPx.left
+                && s.getInt("cam_rect_t", -1) == r.rectPx.top
+                && s.getInt("cam_rect_r", -1) == r.rectPx.right
+                && s.getInt("cam_rect_b", -1) == r.rectPx.bottom
+                && s.getInt("cam_screen_w", -1) == r.screenW
+                && s.getInt("cam_screen_h", -1) == r.screenH) return;
+        s.edit()
+                .putInt("cam_rect_l", r.rectPx.left)
+                .putInt("cam_rect_t", r.rectPx.top)
+                .putInt("cam_rect_r", r.rectPx.right)
+                .putInt("cam_rect_b", r.rectPx.bottom)
+                .putString("cam_rect_source", r.source)
+                .putInt("cam_rect_conf", r.confidence)
+                .putInt("cam_screen_w", r.screenW)
+                .putInt("cam_screen_h", r.screenH)
+                .putFloat("cam_density", r.density)
+                .putInt("cam_status_bar", r.statusBarPx)
+                .apply();
+    }
+
+    static IslandPosition.Result loadDetectedCamera(Context c) {
+        SharedPreferences s = sp(c);
+        if (!s.contains("cam_rect_l")) return null;
+        IslandPosition.Result r = new IslandPosition.Result();
+        r.rectPx = new android.graphics.Rect(
+                s.getInt("cam_rect_l", 0), s.getInt("cam_rect_t", 0),
+                s.getInt("cam_rect_r", 0), s.getInt("cam_rect_b", 0));
+        if (r.rectPx.width() <= 0 || r.rectPx.height() <= 0) return null;
+        r.source = s.getString("cam_rect_source", "保存済み実測");
+        r.confidence = s.getInt("cam_rect_conf", 0);
+        r.screenW = s.getInt("cam_screen_w", 0);
+        r.screenH = s.getInt("cam_screen_h", 0);
+        r.density = s.getFloat("cam_density", 0f);
+        r.statusBarPx = s.getInt("cam_status_bar", 0);
+        r.estimated = false;
+        if (r.density <= 0) return null;
+        return r;
+    }
+
+    /**
      * ステータスバーのメディアチップ（Now Bar）を隠す（v5.2.5、Shizuku）。
      * icon_blacklistへongoing_activityを追加する方式。OFFで元の値へ戻すため、
      * 変更前の値を保存しておく（未保存はnull）。

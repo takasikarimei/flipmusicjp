@@ -1426,33 +1426,32 @@ final class IslandView extends View {
             measureExpanded = true;
             requestLayout();
         }
-        // 幅が先に伸び、高さがわずかに遅れて追う液体らしいモーフ。
-        // 開閉の切り返しでも現在位置・速度を引き継ぐ。
+        // 幅と高さを別々のバネで動かすと、閉じるとき幅だけ先に縮んで
+        // 横へシュッと動いて見える。進行度は1本のバネに統一し、
+        // 幅はその関数（少し先行）として導く。中心は常にピル中心＝
+        // カメラ位置に固定され、まっすぐ縮む。
+        Springs.cancel(morphWKey);
         boolean expanding = target > morphH;
-        Springs.animate(morphWKey, morphW, target,
-                expanding ? 0.42f : 0.38f, expanding ? 0.78f : 0.85f,
-                val -> {
-                    float nv = Math.max(-0.05f, Math.min(1.08f, val));
-                    if (Math.abs(nv - target) < 0.002f) nv = target;
-                    if (Math.abs(nv - morphW) > 0.0004f) {
-                        morphW = nv;
-                        invalidate();
-                    }
-                }, null);
         Springs.animate(morphHKey, morphH, target,
-                expanding ? 0.50f : 0.44f, expanding ? 0.82f : 0.88f,
+                expanding ? 0.46f : 0.44f, expanding ? 0.80f : 0.88f,
                 val -> {
-                    float nv = Math.max(-0.05f, Math.min(1.08f, val));
+                    float nv = Math.max(-0.03f, Math.min(1.06f, val));
                     if (Math.abs(nv - target) < 0.002f) nv = target;
                     if (Math.abs(nv - morphH) > 0.0004f) {
                         morphH = nv;
                         morph = morphH;
+                        float c = clamp01(morphH);
+                        // 幅はわずかに先行させるが、閉じるときも
+                        // 同じ曲線を逆向きにたどるだけにする
+                        morphW = morphH > 1f ? morphH
+                                : (float) Math.pow(c, 0.82);
                         invalidate();
                     }
                 },
                 () -> {
                     if (target == 0f && measureExpanded) {
                         measureExpanded = false;
+                        morphW = 0f;
                         requestLayout();
                     }
                 });
@@ -1484,8 +1483,10 @@ final class IslandView extends View {
                 ? smallWpx + (bigWpx - smallWpx) * mw : getWidth();
         float ph = smallHpx > 0
                 ? smallHpx + (bigHpx - smallHpx) * mh : getHeight();
-        float left = (getWidth() - pw) / 2f;
-        return new RectF(left, 0f, left + pw, ph);
+        // 中心は常にビュー中心（＝配置側でカメラ中心へ合わせた位置）。
+        // 幅が変わっても中心は動かないので、縮小はまっすぐになる。
+        float centerX = getWidth() / 2f;
+        return new RectF(centerX - pw / 2f, 0f, centerX + pw / 2f, ph);
     }
 
     private void animatePress(float target) {
@@ -1601,9 +1602,10 @@ final class IslandView extends View {
         float dp = getResources().getDisplayMetrics().density * uiScale;
         float m = clamp01(morphH);
         // 出現モーフ＋押下の沈み込み＋オーバーシュートの伸縮
-        float over = Math.max(0f, morphW - 1f);
         float ap = clamp01(appear);
-        float sx = (0.55f + 0.45f * ap) * pressScale * (1f + over * 0.5f);
+        // 横方向のオーバーシュート拡大は入れない（閉じるときの
+        // 横移動感の原因になる）。拡大はピル中心基準のみ。
+        float sx = (0.55f + 0.45f * ap) * pressScale;
         float sy = (0.8f + 0.2f * ap) * pressScale
                 * (1f + Math.max(0f, morphH - 1f) * 0.35f);
         canvas.scale(sx, sy, w / 2f, h / 2f);
