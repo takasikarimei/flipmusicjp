@@ -135,6 +135,9 @@ final class MediaSessions {
             if (m == null) return null;
             Bitmap b = m.getBitmap(MediaMetadata.METADATA_KEY_ALBUM_ART);
             if (b == null) b = m.getBitmap(MediaMetadata.METADATA_KEY_ART);
+            if (b == null) {
+                b = m.getBitmap(MediaMetadata.METADATA_KEY_DISPLAY_ICON);
+            }
             return b != null && !b.isRecycled() ? b : null;
         } catch (Exception e) {
             return null;

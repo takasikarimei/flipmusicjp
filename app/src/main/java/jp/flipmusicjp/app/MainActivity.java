@@ -3913,6 +3913,18 @@ public class MainActivity extends Activity {
         coverDiag.setGravity(Gravity.LEFT);
         sheetContent.addView(coverDiag);
         // ステータスバーのメディアチップ（Now Bar）とアイランドの重なり対策
+        addToggle(sheetContent,
+                "再生中は左側ステータスバーを消す（Shizuku）",
+                Prefs.hideLeftStatusWhilePlaying(this), c -> {
+                    Prefs.setHideLeftStatusWhilePlaying(this, c);
+                    IslandController.refreshAll();
+                    toast(c ? "再生中は左側ステータスバーを消します"
+                            : "左側ステータスバーを消しません");
+                });
+        TextView islandArtDiagView = tv("ジャケット取得診断: "
+                + IslandController.artDiag, 11, 0xCCFFFFFF, false);
+        islandArtDiagView.setGravity(Gravity.LEFT);
+        sheetContent.addView(islandArtDiagView);
         addToggle(sheetContent, "ステータスバーのメディア表示を隠す（Shizuku）",
                 Prefs.hideStatusMedia(this), c -> {
                     Prefs.setHideStatusMedia(this, c);

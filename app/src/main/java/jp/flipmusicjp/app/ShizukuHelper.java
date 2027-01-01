@@ -705,6 +705,60 @@ final class ShizukuHelper {
         });
     }
 
+    // 再生中の左側ステータスバー非表示の現在状態（多重実行防止）
+    private static boolean leftStatusHidden = false;
+    private static boolean leftStatusBusy = false;
+
+    /**
+     * 再生中だけ左側ステータスバー（時刻・メディアチップ）を隠す
+     * （v5.2.31）。icon_blacklistへ clock と ongoing_activity を
+     * 追加し、停止時はその2つだけ外して元へ戻す（既存リスト保持）。
+     * Shizuku未許可時は何もしない。状態が変わるときだけ実行する。
+     * clockトークンが効かない端末では時刻が残る場合がある。
+     */
+    static synchronized void setLeftStatusHiddenWhilePlaying(
+            Context c, boolean hide) {
+        if (hide == leftStatusHidden || leftStatusBusy) return;
+        if (!isGranted(c)) return;
+        leftStatusBusy = true;
+        exec(c, "settings get secure icon_blacklist", getResult -> {
+            String current = firstLine(getResult);
+            if ("null".equals(current)) current = "";
+            if (!isSafeIconList(current)) {
+                synchronized (ShizukuHelper.class) {
+                    leftStatusBusy = false;
+                }
+                return;
+            }
+            List<String> tokens = new ArrayList<>();
+            for (String t : current.split(",")) {
+                if (!t.isEmpty()) tokens.add(t);
+            }
+            if (hide) {
+                if (!tokens.contains("clock")) tokens.add("clock");
+                if (!tokens.contains("ongoing_activity")) {
+                    tokens.add("ongoing_activity");
+                }
+            } else {
+                tokens.remove("clock");
+                // メディア表示を常時隠す設定がONならそちらを優先
+                if (!Prefs.hideStatusMedia(c)) {
+                    tokens.remove("ongoing_activity");
+                }
+            }
+            String command = tokens.isEmpty()
+                    ? "settings delete secure icon_blacklist"
+                    : "settings put secure icon_blacklist "
+                            + String.join(",", tokens);
+            exec(c, command, result -> {
+                synchronized (ShizukuHelper.class) {
+                    leftStatusHidden = hide;
+                    leftStatusBusy = false;
+                }
+            });
+        });
+    }
+
     /**
      * アイランド用ユーザー補助サービスをシェル権限で有効化する（v5.2.5）。
      * 既存の有効化済みサービス一覧は保持してマージする。

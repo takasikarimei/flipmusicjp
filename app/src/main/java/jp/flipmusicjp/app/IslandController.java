@@ -73,6 +73,8 @@ final class IslandController {
     private android.graphics.Bitmap fetchedArt;
     private String fetchedArtKey = "";
     private String artFetchKey = ""; // 取得中／取得済みの曲キー
+    /** ジャケット取得の診断（設定画面表示用）。 */
+    static volatile String artDiag = "未取得";
     // ピル中心の画面x座標px（フレームリサイズ時の窓x補正用）
     private int centerXPx = Integer.MIN_VALUE;
     // 非表示のデバウンス（一瞬だけ判定が反転しても消えない）
@@ -213,14 +215,17 @@ final class IslandController {
         islandLp.gravity = Gravity.TOP | Gravity.LEFT;
         island.setFrameListener(() -> {
             if (centerXPx == Integer.MIN_VALUE || islandLp == null) return;
-            int nx = centerXPx - island.frameWidthPx() / 2;
-            if (nx != islandLp.x) {
-                islandLp.x = nx;
-                lastLpX = nx;
-                if (islandAdded && wm != null) {
-                    try { wm.updateViewLayout(island, islandLp); }
-                    catch (Exception ignored) {}
-                }
+            // 窓サイズとx座標を同一トランザクションで一括更新する。
+            // 別々に変えると旧サイズのままxだけ先に動き、
+            // 展開時に中心が左へ寄って見える（録画で確認）。
+            boolean exp = island.isFrameExpanded();
+            islandLp.width = island.frameWidthPx(exp);
+            islandLp.height = island.frameHeightPx(exp);
+            islandLp.x = centerXPx - islandLp.width / 2;
+            lastLpX = islandLp.x;
+            if (islandAdded && wm != null) {
+                try { wm.updateViewLayout(island, islandLp); }
+                catch (Exception ignored) {}
             }
         });
         // フレーム変更時のウィンドウアニメーションを切る
@@ -319,11 +324,17 @@ final class IslandController {
             appliedCover = cover;
         }
         centerXPx = dm.widthPixels / 2 + Math.round(offsetX * density);
-        int nx = centerXPx - island.frameWidthPx() / 2;
+        boolean exp = island.isFrameExpanded();
+        int nw = island.frameWidthPx(exp);
+        int nh = island.frameHeightPx(exp);
+        int nx = centerXPx - nw / 2;
         int ny = Math.round((8 + offsetY) * density);
-        if (nx != lastLpX || ny != lastLpY) {
+        if (nx != lastLpX || ny != lastLpY
+                || nw != islandLp.width || nh != islandLp.height) {
             lastLpX = nx;
             lastLpY = ny;
+            islandLp.width = nw;
+            islandLp.height = nh;
             islandLp.x = nx;
             islandLp.y = ny;
             if (islandAdded && wm != null) {
@@ -444,6 +455,9 @@ final class IslandController {
         }
         if (title != null) lastTitle = title;
         lastPlaying = playing;
+        // 再生中だけ左側ステータスバーをShizukuで隠す（既定ON）
+        ShizukuHelper.setLeftStatusHiddenWhilePlaying(context,
+                playing && Prefs.hideLeftStatusWhilePlaying(context));
         updateVisibility();
     }
 
@@ -460,10 +474,14 @@ final class IslandController {
             handler.post(() -> {
                 if (destroyed) return;
                 if (b != null && !b.isRecycled()) {
+                    artDiag = "取得OK " + b.getWidth() + "x"
+                            + b.getHeight() + "（" + artKey.replace("\n", " / ") + "）";
                     fetchedArt = b;
                     fetchedArtKey = artKey;
                     refresh(false);
                 } else if (artKey.equals(artFetchKey)) {
+                    artDiag = "取得失敗・再試行中（"
+                            + artKey.replace("\n", " / ") + "）";
                     artFetchKey = ""; // 次の定期チェックで再試行
                 }
             });

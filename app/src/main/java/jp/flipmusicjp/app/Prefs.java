@@ -436,6 +436,15 @@ final class Prefs {
         putBool(c, "island_only_playing", v);
     }
 
+    /** 再生中は左側ステータスバー（時刻・メディアチップ）を
+     *  Shizukuで隠す（v5.2.31、既定ON）。停止で元に戻す。 */
+    static boolean hideLeftStatusWhilePlaying(Context c) {
+        return getBool(c, "hide_left_status_playing", true);
+    }
+    static void setHideLeftStatusWhilePlaying(Context c, boolean v) {
+        putBool(c, "hide_left_status_playing", v);
+    }
+
     /** シェイクで次の曲（既定OFF。誤爆防止のため明示ONのみ）。 */
     static boolean shakeNext(Context c) { return getBool(c, "shake_next", false); }
     static void setShakeNext(Context c, boolean v) { putBool(c, "shake_next", v); }

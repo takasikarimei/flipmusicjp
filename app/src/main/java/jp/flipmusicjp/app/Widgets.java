@@ -1311,23 +1311,33 @@ final class IslandView extends View {
 
     void setFrameListener(Runnable r) { frameListener = r; }
 
-    /** 現在のフレーム（測り寸法）幅px。onMeasureと同じ計算。 */
-    int frameWidthPx() {
+    /** フレーム幅px（onMeasureと同じ計算。画面幅基準）。 */
+    int frameWidthPx() { return frameWidthPx(frameExpanded); }
+
+    int frameWidthPx(boolean expanded) {
         android.util.DisplayMetrics dm =
                 getResources().getDisplayMetrics();
         float dp = dm.density * uiScale;
-        int maxW = dm.widthPixels;
-        float w = frameExpanded
-                ? Math.min(maxW, Math.min(BIG_W, maxW / dp * 0.92f) * dp)
-                : Math.min(maxW,
+        float w = expanded
+                ? Math.min(dm.widthPixels,
+                        Math.min(BIG_W, dm.widthPixels / dp * 0.92f) * dp)
+                : Math.min(dm.widthPixels,
                         (cameraPill ? SMALL_W_CAMERA : SMALL_W_PLAIN) * dp);
         return Math.round(w);
     }
 
+    int frameHeightPx(boolean expanded) {
+        float dp = getResources().getDisplayMetrics().density * uiScale;
+        return Math.round((expanded ? BIG_H : SMALL_H) * dp);
+    }
+
+    boolean isFrameExpanded() { return frameExpanded; }
+
     private void setFrameExpanded(boolean v) {
         if (frameExpanded == v) return;
         frameExpanded = v;
-        // リサイズと同時に窓位置を補正できるよう先に通知する
+        // 窓サイズと窓x座標を同一トランザクションで変えられるよう
+        // 先に通知する（別々に変えると1フレーム中心がずれる）
         if (frameListener != null) frameListener.run();
         requestLayout();
     }
@@ -1546,18 +1556,16 @@ final class IslandView extends View {
 
     @Override protected void onMeasure(int wSpec, int hSpec) {
         float dp = getResources().getDisplayMetrics().density * uiScale;
-        int maxW = MeasureSpec.getSize(wSpec);
+        // 測り仕様の上限は窓種別で変わる（オーバーレイでは画面幅より
+        // 狭く、展開時に中心が左へずれた）。常に画面幅基準で計算し、
+        // frameWidthPxと完全一致させる。フレームは常時展開寸法。
+        int maxW = getResources().getDisplayMetrics().widthPixels;
         float smallW = Math.min(maxW,
                 (cameraPill ? SMALL_W_CAMERA : SMALL_W_PLAIN) * dp);
-        // 展開時は画面幅いっぱい近くまで広げる（本家は時刻・
-        // ステータスアイコン側へも張り出す）。左右に余白は残す。
         float bigW = Math.min(maxW,
                 Math.min(BIG_W, maxW / dp * 0.92f) * dp);
         smallWpx = smallW; bigWpx = bigW;
         smallHpx = SMALL_H * dp; bigHpx = BIG_H * dp;
-        // 通常時は小型ピル寸法、展開・モーフ中だけ展開寸法。
-        // 当たり判定を見た目ぴったりにし、ピル外のタッチを
-        // 背後のアプリへ通すため（中央寄せ配置で中心は不変）。
         if (frameExpanded) {
             setMeasuredDimension(Math.round(bigW), Math.round(bigHpx));
         } else {
