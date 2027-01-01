@@ -109,7 +109,9 @@ public class MainActivity extends Activity {
      *  セッション終了・曲なしの場合のみ隠す。位置プレビュー中は例外。 */
     private boolean islandPlayingGate() {
         if (islandPreviewing || !Prefs.islandOnlyPlaying(this)) return true;
-        return MediaSessions.hasTrackSession(controller);
+        // Spotify等を閉じたら（セッション・通知消滅）島を消す
+        return MediaSessions.hasLiveTrackSession(this,
+                MediaSessions.pick(this));
     }
     private final Runnable collapseIslandRunnable = this::collapseIsland;
 

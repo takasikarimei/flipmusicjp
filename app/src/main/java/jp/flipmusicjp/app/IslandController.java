@@ -442,9 +442,16 @@ final class IslandController {
     }
 
     private void watch() {
-        MediaController mc = MediaSessions.pick(context);
-        if (mc == watched) {
-            refresh(false);
+        setWatched(MediaSessions.pick(context));
+        refresh(false);
+    }
+
+    private void setWatched(MediaController mc) {
+        boolean same = mc == watched || (mc != null && watched != null
+                && mc.getSessionToken() != null
+                && mc.getSessionToken().equals(watched.getSessionToken()));
+        if (same) {
+            watched = mc;
             return;
         }
         if (watched != null) {
@@ -456,12 +463,13 @@ final class IslandController {
             try { watched.registerCallback(mediaCb, handler); }
             catch (Exception ignored) {}
         }
-        refresh(false);
     }
 
     private void refresh(boolean metadataChanged) {
-        MediaController mc = watched != null
-                ? watched : MediaSessions.pick(context);
+        // 古いセッションを掴んだままにしない（Spotifyを閉じたら
+        // 曲情報が残っていても島を消すため、毎回引き直す）
+        MediaController mc = MediaSessions.pick(context);
+        setWatched(mc);
         String title = MediaSessions.titleOf(mc);
         String artist = MediaSessions.artistOf(mc);
         boolean playing = MediaSessions.isPlaying(mc);
@@ -507,9 +515,10 @@ final class IslandController {
         }
         if (title != null) lastTitle = title;
         lastPlaying = playing;
-        // 曲がある間（一時停止中も含む）左側ステータスバーを隠す
+        // 曲がある間（一時停止中も含む）左側ステータスバーを隠す。
+        // アプリを閉じたら（セッション・通知消滅）元に戻す。
         ShizukuHelper.setLeftStatusHiddenWhilePlaying(context,
-                MediaSessions.hasTrackSession(mc)
+                MediaSessions.hasLiveTrackSession(context, mc)
                         && Prefs.hideLeftStatusWhilePlaying(context));
         updateVisibility();
     }
@@ -578,13 +587,12 @@ final class IslandController {
                 && !a11yHandles;
     }
 
-    /** 曲がある間だけ表示（設定ON時）。一時停止中も消さない。
-     *  セッション終了・曲なしの場合のみ隠す。 */
+    /** 曲がある間だけ表示（設定ON時）。一時停止中も消さないが、
+     *  Spotify等を閉じた（セッション・メディア通知が消えた）ら隠す。 */
     private boolean playingGate() {
         if (!Prefs.islandOnlyPlaying(context)) return true;
-        MediaController mc = watched != null
-                ? watched : MediaSessions.pick(context);
-        return MediaSessions.hasTrackSession(mc);
+        return MediaSessions.hasLiveTrackSession(context,
+                MediaSessions.pick(context));
     }
 
     /**

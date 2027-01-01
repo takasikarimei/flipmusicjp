@@ -79,6 +79,69 @@ final class MediaSessions {
         return true;
     }
 
+    /** 一時停止のまま放置とみなす時間（これを超えたら島を消す）。 */
+    private static final long PAUSED_IDLE_LIMIT_MS = 60L * 60L * 1000L;
+
+    /**
+     * 曲を持つセッションが「今も生きている」かの厳密判定（v5.2.37）。
+     * Spotify等を閉じても古いコントローラーには曲情報が残るため、
+     * ①現在のアクティブセッション一覧に実在するか
+     * ②再生状態が有効か（停止・エラー・状態なしは不可）
+     * ③一時停止中はメディア通知が残っているか
+     *    （アプリを閉じると通知が消える。再生中は通知不要）
+     * ④一時停止のまま長時間放置されていないか
+     * をすべて満たす場合のみtrue。一時停止直後は従来どおり残る。
+     */
+    static boolean hasLiveTrackSession(Context c, MediaController mc) {
+        if (!hasTrackSession(mc)) return false;
+        try {
+            PlaybackState s = mc.getPlaybackState();
+            if (s == null) return false;
+            int state = s.getState();
+            if (state == PlaybackState.STATE_NONE
+                    || state == PlaybackState.STATE_STOPPED
+                    || state == PlaybackState.STATE_ERROR) {
+                return false;
+            }
+            // ① 古いセッションを掴んだままになっていないか
+            MediaSessionManager msm = (MediaSessionManager)
+                    c.getSystemService(Context.MEDIA_SESSION_SERVICE);
+            if (msm == null) return false;
+            List<MediaController> list =
+                    msm.getActiveSessions(listenerComponent(c));
+            boolean alive = false;
+            if (list != null) {
+                for (MediaController live : list) {
+                    if (live.getSessionToken() != null
+                            && live.getSessionToken()
+                                    .equals(mc.getSessionToken())) {
+                        alive = true;
+                        break;
+                    }
+                }
+            }
+            if (!alive) return false;
+            if (state == PlaybackState.STATE_PLAYING
+                    || state == PlaybackState.STATE_BUFFERING
+                    || state == PlaybackState.STATE_CONNECTING) {
+                return true;
+            }
+            // ③ 一時停止中: メディア通知が消えていたらアプリ終了とみなす
+            Boolean notified =
+                    MediaListener.hasMediaNotification(mc.getPackageName());
+            if (notified != null && !notified) return false;
+            // ④ 一時停止のまま長時間放置
+            long updated = s.getLastPositionUpdateTime();
+            if (updated > 0 && android.os.SystemClock.elapsedRealtime()
+                    - updated > PAUSED_IDLE_LIMIT_MS) {
+                return false;
+            }
+            return true;
+        } catch (Exception e) {
+            return false;
+        }
+    }
+
     static boolean isAnythingPlaying(Context c) {
         return isPlaying(pick(c));
     }
