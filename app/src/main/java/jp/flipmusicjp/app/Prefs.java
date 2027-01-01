@@ -435,6 +435,27 @@ final class Prefs {
     static int vizShape(Context c) { return getInt(c, "viz_shape", 0); }
     static void setVizShape(Context c, int v) { putInt(c, "viz_shape", v); }
 
+    // ---- 歌詞表示（v5.2.24） ----
+    /**
+     * 歌詞ボタンを使うか（既定OFF）。
+     * ONにすると上部に「歌詞」ボタンが出て、押したときだけ
+     * LRCLIBから歌詞を取得してシート表示する（常時表示ではない）。
+     */
+    static boolean lyricsEnabled(Context c) {
+        return getBool(c, "lyrics_enabled", false);
+    }
+    static void setLyricsEnabled(Context c, boolean v) {
+        putBool(c, "lyrics_enabled", v);
+    }
+
+    /** 歌詞の文字サイズ: 0=小 1=中（既定） 2=大。 */
+    static int lyricsTextSize(Context c) {
+        return clampRange(getInt(c, "lyrics_text_size", 1), 0, 2);
+    }
+    static void setLyricsTextSize(Context c, int v) {
+        putInt(c, "lyrics_text_size", clampRange(v, 0, 2));
+    }
+
     /** スリープフェードで下げた元の音量（復元用、-1=なし）。 */
     static int sleepFadeOrigVol(Context c) { return getInt(c, "sleep_fade_orig_vol", -1); }
     static void setSleepFadeOrigVol(Context c, int v) { putInt(c, "sleep_fade_orig_vol", v); }

@@ -123,7 +123,7 @@ public class MainActivity extends Activity {
     private VisualizerView visualizer;
     private String lastTrackKey = "";
     private TransportButton shuffleBtn, prevBtn, playBtn, nextBtn, plusBtn;
-    private GlassButton volDownBtn, volUpBtn, gearBtn;
+    private GlassButton volDownBtn, volUpBtn, gearBtn, lyricsBtn;
     private LiquidTextButton actionBtn;
     private LinearLayout statusBox;
     private boolean coverMode = false;
@@ -168,7 +168,22 @@ public class MainActivity extends Activity {
     private long lastGestureSkipMs = 0;
     private float gestureVolAccum = 0f;
     private boolean wakeTouchSuppress = false; // 減光から起こした指では操作しない
-    private String currentTitle = "", currentArtist = "";
+    private String currentTitle = "", currentArtist = "", currentAlbum = "";
+    // 歌詞シート（歌詞ボタンで開いたときだけ表示・取得する）
+    private FrameLayout lyricsSheet;
+    private LinearLayout lyricsPanel, lyricsContent;
+    private ScrollView lyricsScroll;
+    private TextView lyricsHead, lyricsStatus;
+    private boolean lyricsOpen = false;
+    private Lyrics.Result lyricsData = null;
+    private String lyricsTrackKey = "";
+    private final java.util.List<TextView> lyricsLineViews =
+            new java.util.ArrayList<>();
+    private int lyricsCurrentIndex = -2;
+    private long lyricsLastTouchMs = 0;
+    private volatile int lyricsSeq = 0;
+    private final java.util.concurrent.ExecutorService lyricsExecutor =
+            java.util.concurrent.Executors.newSingleThreadExecutor();
     private final Runnable hideVolumeRunnable = this::hideVolumeOverlay;
 
     // 設定シート
@@ -474,11 +489,18 @@ public class MainActivity extends Activity {
         topRow.addView(clock, new LinearLayout.LayoutParams(
                 LinearLayout.LayoutParams.WRAP_CONTENT,
                 LinearLayout.LayoutParams.WRAP_CONTENT));
+        lyricsBtn = new GlassButton(this);
+        lyricsBtn.setText("歌詞");
+        lyricsBtn.setTextSize(13);
+        lyricsBtn.setContentDescription("歌詞を開く");
+        lyricsBtn.setOnClickListener(v -> { pop(lyricsBtn, 0.9f); openLyrics(); });
+        lyricsBtn.setVisibility(View.GONE);
+        topRow.addView(lyricsBtn, new LinearLayout.LayoutParams(dp(64), dp(34)));
         gearBtn = new GlassButton(this);
         gearBtn.setText("設定");
         gearBtn.setTextSize(13);
         gearBtn.setContentDescription("設定");
-        gearBtn.setOnClickListener(v -> toggleSheet());
+        gearBtn.setOnClickListener(v -> { pop(gearBtn, 0.9f); toggleSheet(); });
         topRow.addView(gearBtn, new LinearLayout.LayoutParams(dp(72), dp(34)));
         content.addView(topRow);
 
@@ -697,6 +719,7 @@ public class MainActivity extends Activity {
                 FrameLayout.LayoutParams.MATCH_PARENT));
 
         buildSheet();
+        buildLyricsSheet();
         // 初回機種モード選択（最前面。内容は showModeSelection で構築）
         modeOverlay = new FrameLayout(this);
         modeOverlay.setVisibility(View.GONE);
@@ -881,6 +904,15 @@ public class MainActivity extends Activity {
             gearBtn.setLayoutParams(gLp);
         }
         gearBtn.setTextSize(TypedValue.COMPLEX_UNIT_PX, Math.max(dp(10), h * 0.062f));
+        LinearLayout.LayoutParams lLp =
+                (LinearLayout.LayoutParams) lyricsBtn.getLayoutParams();
+        if (lLp != null) {
+            lLp.width = dp(52);
+            lLp.height = Math.max(dp(24), (int) (h * 0.13f));
+            lyricsBtn.setLayoutParams(lLp);
+        }
+        lyricsBtn.setTextSize(TypedValue.COMPLEX_UNIT_PX,
+                Math.max(dp(10), h * 0.062f));
         // 状態メッセージのボタンも低背に
         LinearLayout.LayoutParams aLp =
                 (LinearLayout.LayoutParams) actionBtn.getLayoutParams();
@@ -1376,6 +1408,11 @@ public class MainActivity extends Activity {
                 ? View.VISIBLE : (compactMode ? View.GONE : View.INVISIBLE));
         // INVISIBLEにして重み分の余白を保ち、設定ボタンを右上に残す
         sourceLabel.setVisibility(compactMode ? View.INVISIBLE : View.VISIBLE);
+        if (lyricsBtn != null) {
+            boolean lyricsOn = Prefs.lyricsEnabled(this);
+            lyricsBtn.setVisibility(lyricsOn ? View.VISIBLE : View.GONE);
+            if (!lyricsOn && lyricsOpen) closeLyrics();
+        }
         shuffleBtn.setVisibility(compactMode ? View.GONE : View.VISIBLE);
         plusBtn.setVisibility(compactMode ? View.GONE : View.VISIBLE);
         seekBox.setVisibility(Prefs.showSeek(this) ? View.VISIBLE : View.GONE);
@@ -1445,6 +1482,10 @@ public class MainActivity extends Activity {
         volUpBtn.setGlassStyle(glassStyle, glassBackdrop, pillRadius);
         gearBtn.setTextColor(0xE6FFFFFF);
         gearBtn.setGlassStyle(glassStyle, glassBackdrop, -1);
+        if (lyricsBtn != null) {
+            lyricsBtn.setTextColor(0xE6FFFFFF);
+            lyricsBtn.setGlassStyle(glassStyle, glassBackdrop, -1);
+        }
         // アクセントは1本の補間で全UIに反映する（曲切替で色が滑らかに移る）
         animateAccentTo(accent);
 
@@ -1460,6 +1501,16 @@ public class MainActivity extends Activity {
                 gearBtn.setLayoutParams(gLp);
             }
             gearBtn.setTextSize(13);
+            if (lyricsBtn != null) {
+                LinearLayout.LayoutParams lLp2 =
+                        (LinearLayout.LayoutParams) lyricsBtn.getLayoutParams();
+                if (lLp2 != null && (lLp2.width != dp(64) || lLp2.height != dp(34))) {
+                    lLp2.width = dp(64);
+                    lLp2.height = dp(34);
+                    lyricsBtn.setLayoutParams(lLp2);
+                }
+                lyricsBtn.setTextSize(13);
+            }
             LinearLayout.LayoutParams pLp =
                     (LinearLayout.LayoutParams) progress.getLayoutParams();
             if (pLp != null && pLp.height != dp(46)) {
@@ -1712,7 +1763,10 @@ public class MainActivity extends Activity {
                 if (l != null && l.length() > 0) label = l.toString();
             } catch (Exception ignored) {}
         }
-        sourceLabel.setText(label);
+        if (!label.equals(sourceLabel.getText().toString())) {
+            sourceLabel.setText(label);
+            if (resumed) floatIn(sourceLabel);
+        }
     }
 
     /** セッションのカスタムアクションからキーワード一致を探して実行。 */
@@ -1744,6 +1798,7 @@ public class MainActivity extends Activity {
         if (invokeCustomAction(new String[]{"shuffle", "シャッフル"})) {
             haptic(shuffleBtn);
             shuffleBtn.setActive(!shuffleBtn.isActive());
+            pop(shuffleBtn, 0.82f);
         } else {
             toast("このアプリではシャッフルを使えません");
         }
@@ -1753,6 +1808,7 @@ public class MainActivity extends Activity {
         if (controller == null) { refreshController(); return; }
         if (invokeCustomAction(new String[]{"like", "favorite", "favourite",
                 "add_to", "add to", "library", "heart", "いいね", "お気に入り", "追加"})) {
+            pop(plusBtn, 0.82f);
             toast("追加しました");
         } else {
             toast("このアプリでは使えません");
@@ -1763,7 +1819,29 @@ public class MainActivity extends Activity {
         if (clock == null) return;
         int style = Prefs.clockStyle(this);
         String pattern = style == 1 ? "h:mm a" : (style == 2 ? "H:mm:ss" : "H:mm");
-        clock.setText(new SimpleDateFormat(pattern, Locale.JAPAN).format(new Date()));
+        String text = new SimpleDateFormat(pattern, Locale.JAPAN).format(new Date());
+        if (!text.equals(clock.getText().toString())) {
+            clock.setText(text);
+            if (resumed) pop(clock, 1.14f);
+        }
+    }
+
+    /** 小さく弾んで戻るポップ（全要素共通のマイクロアニメーション）。 */
+    private void pop(View v, float from) {
+        if (v == null || aodDimmed) return;
+        v.setScaleX(from);
+        v.setScaleY(from);
+        Springs.scale(v, 1f, 0.42f, 0.62f);
+    }
+
+    /** 下から浮かび上がる出現（ステータス・ラベル等の切り替え用）。 */
+    private void floatIn(View v) {
+        if (v == null || aodDimmed) return;
+        v.setAlpha(0f);
+        v.setTranslationY(dp(10));
+        v.setScaleX(0.97f);
+        v.setScaleY(0.97f);
+        Springs.viewIn(v, 0L, 0.48f, 0.82f);
     }
 
     private void haptic(View v) {
@@ -1872,8 +1950,12 @@ public class MainActivity extends Activity {
             return;
         }
         long min = (remain + 59_999L) / 60_000L;
-        sleepLabel.setText("スリープ " + min + "分  ");
+        String sleepText = "スリープ " + min + "分  ";
+        boolean sleepChanged = !sleepText.equals(sleepLabel.getText().toString())
+                || sleepLabel.getVisibility() != View.VISIBLE;
+        sleepLabel.setText(sleepText);
         sleepLabel.setVisibility(compactMode ? View.GONE : View.VISIBLE);
+        if (sleepChanged && resumed && !compactMode) pop(sleepLabel, 1.18f);
     }
 
     /**
@@ -2045,6 +2127,314 @@ public class MainActivity extends Activity {
         String batt = batteryText();
         aodSub.setText(track.isEmpty() ? batt
                 : (batt.isEmpty() ? track : track + "　・　" + batt));
+    }
+
+
+    // ---------- 歌詞シート（ボタンで開いたときだけ表示） ----------
+    private void buildLyricsSheet() {
+        lyricsSheet = new FrameLayout(this);
+        lyricsSheet.setVisibility(View.GONE);
+        View scrim = new View(this);
+        scrim.setBackgroundColor(0x80000000);
+        scrim.setOnClickListener(v -> closeLyrics());
+        lyricsSheet.addView(scrim, new FrameLayout.LayoutParams(
+                FrameLayout.LayoutParams.MATCH_PARENT,
+                FrameLayout.LayoutParams.MATCH_PARENT));
+
+        lyricsPanel = new LinearLayout(this);
+        lyricsPanel.setOrientation(LinearLayout.VERTICAL);
+        GradientDrawable panelBg = new GradientDrawable(
+                GradientDrawable.Orientation.TOP_BOTTOM,
+                new int[]{0xF71E1E28, 0xF70E0E14});
+        panelBg.setShape(GradientDrawable.RECTANGLE);
+        float pr = dp(28);
+        panelBg.setCornerRadii(new float[]{pr, pr, pr, pr, 0, 0, 0, 0});
+        panelBg.setStroke(Math.max(1, dp(1)), 0x59FFFFFF);
+        lyricsPanel.setBackground(panelBg);
+        FrameLayout.LayoutParams pLp = new FrameLayout.LayoutParams(
+                FrameLayout.LayoutParams.MATCH_PARENT,
+                FrameLayout.LayoutParams.WRAP_CONTENT, Gravity.BOTTOM);
+        lyricsSheet.addView(lyricsPanel, pLp);
+
+        View handle = new View(this);
+        handle.setBackground(Appearance.rounded(0x55FFFFFF, dp(999)));
+        LinearLayout.LayoutParams hLp =
+                new LinearLayout.LayoutParams(dp(44), dp(5));
+        hLp.gravity = Gravity.CENTER_HORIZONTAL;
+        hLp.setMargins(0, dp(10), 0, dp(4));
+        lyricsPanel.addView(handle, hLp);
+
+        LinearLayout head = new LinearLayout(this);
+        head.setOrientation(LinearLayout.HORIZONTAL);
+        head.setGravity(Gravity.CENTER_VERTICAL);
+        head.setPadding(dp(18), dp(2), dp(10), dp(2));
+        lyricsHead = tv("歌詞", 17, Color.WHITE, true);
+        lyricsHead.setGravity(Gravity.LEFT | Gravity.CENTER_VERTICAL);
+        lyricsHead.setSingleLine(true);
+        lyricsHead.setEllipsize(TextUtils.TruncateAt.END);
+        head.addView(lyricsHead, new LinearLayout.LayoutParams(0,
+                LinearLayout.LayoutParams.WRAP_CONTENT, 1f));
+        LiquidTextButton close = new LiquidTextButton(this);
+        close.setText("✕");
+        close.setTextSize(15);
+        close.setAllCaps(false);
+        close.setMinWidth(0); close.setMinimumWidth(0);
+        close.setMinHeight(0); close.setMinimumHeight(0);
+        close.setPadding(0, 0, 0, 0);
+        close.setTextColor(Color.WHITE);
+        styleLiquid(close, false);
+        close.setContentDescription("歌詞を閉じる");
+        close.setOnClickListener(v -> closeLyrics());
+        head.addView(close, new LinearLayout.LayoutParams(dp(38), dp(38)));
+        lyricsPanel.addView(head);
+
+        lyricsStatus = tv("", 13, 0xE6FFFFFF, false);
+        lyricsStatus.setGravity(Gravity.LEFT);
+        lyricsStatus.setPadding(dp(18), dp(2), dp(18), dp(6));
+        lyricsPanel.addView(lyricsStatus);
+
+        lyricsScroll = new ScrollView(this);
+        lyricsScroll.setFillViewport(false);
+        lyricsScroll.setOnTouchListener((v, e) -> {
+            // 手でスクロールしたらしばらく自動スクロールを止める
+            lyricsLastTouchMs = SystemClock.uptimeMillis();
+            return false;
+        });
+        lyricsContent = new LinearLayout(this);
+        lyricsContent.setOrientation(LinearLayout.VERTICAL);
+        lyricsContent.setPadding(dp(18), dp(4), dp(18), dp(28));
+        lyricsScroll.addView(lyricsContent);
+        lyricsPanel.addView(lyricsScroll, new LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.MATCH_PARENT, 0, 1f));
+
+        TextView source = tv("歌詞データ: LRCLIB（lrclib.net）",
+                11, 0x99FFFFFF, false);
+        source.setGravity(Gravity.CENTER);
+        source.setPadding(0, dp(4), 0, dp(10));
+        lyricsPanel.addView(source);
+
+        root.addView(lyricsSheet, new FrameLayout.LayoutParams(
+                FrameLayout.LayoutParams.MATCH_PARENT,
+                FrameLayout.LayoutParams.MATCH_PARENT));
+    }
+
+    private void openLyrics() {
+        if (!Prefs.lyricsEnabled(this) || lyricsSheet == null) return;
+        haptic(lyricsBtn);
+        lyricsOpen = true;
+        // カバー画面でも読める高さ（画面の約80%）
+        FrameLayout.LayoutParams lp =
+                (FrameLayout.LayoutParams) lyricsPanel.getLayoutParams();
+        int rh = root.getHeight();
+        lp.height = rh > 0 ? (int) (rh * (compactMode ? 0.92f : 0.80f))
+                : FrameLayout.LayoutParams.WRAP_CONTENT;
+        lyricsPanel.setLayoutParams(lp);
+        lyricsSheet.setVisibility(View.VISIBLE);
+        root.bringChildToFront(lyricsSheet);
+        lyricsSheet.setAlpha(0f);
+        lyricsPanel.setPivotX(lyricsPanel.getWidth() > 0
+                ? lyricsPanel.getWidth() / 2f : root.getWidth() / 2f);
+        lyricsPanel.setPivotY(lyricsPanel.getHeight() > 0
+                ? lyricsPanel.getHeight() : root.getHeight());
+        lyricsPanel.setScaleX(0.92f);
+        lyricsPanel.setScaleY(0.94f);
+        lyricsPanel.setTranslationY(dp(24));
+        Springs.alpha(lyricsSheet, 1f, 0.35f, 1f, null);
+        Springs.viewIn(lyricsPanel, 0L, 0.5f, 0.84f);
+        floatIn(lyricsHead);
+        fetchLyrics();
+    }
+
+    private void closeLyrics() {
+        if (!lyricsOpen) return;
+        lyricsOpen = false;
+        lyricsSeq++; // 取得中なら結果を捨てる
+        Springs.alpha(lyricsSheet, 0f, 0.32f, 1f,
+                () -> { if (!lyricsOpen) lyricsSheet.setVisibility(View.GONE); });
+        Springs.scale(lyricsPanel, 0.96f, 0.38f, 0.9f);
+        Springs.translationY(lyricsPanel, dp(28), 0.38f, 0.92f);
+        resetAodIdleTimer();
+    }
+
+    private String lyricsKey() {
+        return currentTitle + "\n" + currentArtist + "\n" + durationMs;
+    }
+
+    /** 開いている間だけ取得する。同じ曲なら表示済みデータを再利用。 */
+    private void fetchLyrics() {
+        if (!lyricsOpen) return;
+        lyricsHead.setText(currentTitle.isEmpty() ? "歌詞"
+                : currentTitle + (currentArtist.isEmpty()
+                        ? "" : " / " + currentArtist));
+        if (currentTitle.isEmpty()) {
+            lyricsData = null;
+            lyricsTrackKey = "";
+            renderLyrics();
+            return;
+        }
+        String key = lyricsKey();
+        if (key.equals(lyricsTrackKey) && lyricsData != null) {
+            renderLyrics();
+            return;
+        }
+        lyricsTrackKey = key;
+        lyricsData = null;
+        lyricsStatus.setText("歌詞を読み込み中…");
+        lyricsContent.removeAllViews();
+        lyricsLineViews.clear();
+        lyricsCurrentIndex = -2;
+        final int seq = ++lyricsSeq;
+        final String t = currentTitle, a = currentArtist, alb = currentAlbum;
+        final long dur = durationMs;
+        lyricsExecutor.execute(() -> {
+            Lyrics.Result r = Lyrics.fetch(this, t, a, alb, dur);
+            runOnUiThread(() -> {
+                if (seq != lyricsSeq || !lyricsOpen) return;
+                if (!key.equals(lyricsKey())) return;
+                lyricsData = r;
+                renderLyrics();
+            });
+        });
+    }
+
+    private void renderLyrics() {
+        if (lyricsContent == null) return;
+        if (lyricsOpen) floatIn(lyricsStatus);
+        lyricsContent.removeAllViews();
+        lyricsLineViews.clear();
+        lyricsCurrentIndex = -2;
+        if (currentTitle.isEmpty()) {
+            lyricsStatus.setText("再生中の曲がありません");
+            return;
+        }
+        if (lyricsData == null) {
+            lyricsStatus.setText("歌詞を読み込み中…");
+            return;
+        }
+        float[] sizes = {15f, 18f, 21f};
+        float sp = sizes[Prefs.lyricsTextSize(this)];
+        if (coverMode) sp -= 1f;
+        if (!lyricsData.synced.isEmpty()) {
+            lyricsStatus.setText("同期歌詞（現在行をハイライトします）");
+            int li = 0;
+            for (Lyrics.Line line : lyricsData.synced) {
+                TextView tv = lyricsLineView(
+                        line.text.isEmpty() ? "♪" : line.text, sp);
+                lyricsContent.addView(tv);
+                lyricsLineViews.add(tv);
+                if (li < 16) {
+                    tv.setAlpha(0f);
+                    tv.setTranslationY(dp(14));
+                    Springs.viewIn(tv, li * 28L, 0.5f, 0.84f);
+                }
+                li++;
+            }
+            lyricsScroll.post(() -> {
+                updateProgress();
+                if (lyricsCurrentIndex < 0) lyricsScroll.scrollTo(0, 0);
+            });
+        } else if (lyricsData.plain != null) {
+            lyricsStatus.setText("歌詞（同期なし）");
+            int li = 0;
+            for (String line : lyricsData.plain.split("\n")) {
+                TextView tv = lyricsLineView(
+                        line.trim().isEmpty() ? " " : line, sp);
+                tv.setTextColor(0xE6FFFFFF);
+                lyricsContent.addView(tv);
+                if (li < 16) {
+                    tv.setAlpha(0f);
+                    tv.setTranslationY(dp(14));
+                    Springs.viewIn(tv, li * 28L, 0.5f, 0.84f);
+                }
+                li++;
+            }
+            lyricsScroll.post(() -> lyricsScroll.scrollTo(0, 0));
+        } else if (lyricsData.instrumental) {
+            lyricsStatus.setText("インストゥルメンタル曲のため歌詞はありません");
+        } else if (lyricsData.rateLimited) {
+            lyricsStatus.setText("取得が混み合っています。少し待ってから"
+                    + "もう一度開いてください");
+        } else if (lyricsData.error != null) {
+            lyricsStatus.setText(lyricsData.error);
+        } else {
+            lyricsStatus.setText("歌詞が見つかりませんでした");
+        }
+    }
+
+    private TextView lyricsLineView(String text, float sp) {
+        TextView tv = tv(text, sp, 0x8CFFFFFF, false);
+        tv.setGravity(Gravity.CENTER);
+        tv.setLineSpacing(dp(4), 1.15f);
+        tv.setPadding(dp(10), dp(7), dp(10), dp(7));
+        LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.MATCH_PARENT,
+                LinearLayout.LayoutParams.WRAP_CONTENT);
+        lp.setMargins(0, dp(2), 0, dp(2));
+        tv.setLayoutParams(lp);
+        return tv;
+    }
+
+    /** 同期歌詞の現在行ハイライト＋自動スクロール。 */
+    private void updateLyricsPosition(long posMs) {
+        if (lyricsData == null || lyricsData.synced.isEmpty()
+                || lyricsLineViews.isEmpty()) return;
+        int lo = 0, hi = lyricsData.synced.size() - 1, idx = -1;
+        while (lo <= hi) {
+            int mid = (lo + hi) / 2;
+            if (lyricsData.synced.get(mid).timeMs <= posMs) {
+                idx = mid;
+                lo = mid + 1;
+            } else {
+                hi = mid - 1;
+            }
+        }
+        if (idx == lyricsCurrentIndex) return;
+        int accent = displayedAccent != 0
+                ? displayedAccent : Appearance.accent(this);
+        if (lyricsCurrentIndex >= 0
+                && lyricsCurrentIndex < lyricsLineViews.size()) {
+            TextView old = lyricsLineViews.get(lyricsCurrentIndex);
+            old.setTextColor(0x8CFFFFFF);
+            old.setTypeface(android.graphics.Typeface.DEFAULT);
+            old.setBackground(null);
+            Springs.scale(old, 1f, 0.45f, 0.85f);
+            Springs.alpha(old, 1f, 0.4f, 1f, null);
+            for (int d = -1; d <= 1; d += 2) {
+                int n = lyricsCurrentIndex + d;
+                if (n >= 0 && n < lyricsLineViews.size() && n != idx) {
+                    TextView nb = lyricsLineViews.get(n);
+                    nb.setTextColor(0x8CFFFFFF);
+                    Springs.scale(nb, 1f, 0.45f, 0.85f);
+                }
+            }
+        }
+        lyricsCurrentIndex = idx;
+        if (idx < 0 || idx >= lyricsLineViews.size()) return;
+        TextView cur = lyricsLineViews.get(idx);
+        cur.setTextColor(Color.WHITE);
+        cur.setTypeface(android.graphics.Typeface.DEFAULT_BOLD);
+        cur.setBackground(Appearance.rounded(
+                Appearance.withAlpha(accent, 0x59), dp(14)));
+        // 現在行は小さく膨らんで弾み、前後行は少しだけ明るくする
+        cur.setScaleX(0.96f);
+        cur.setScaleY(0.96f);
+        Springs.scale(cur, 1.04f, 0.48f, 0.68f);
+        for (int d = -1; d <= 1; d += 2) {
+            int n = idx + d;
+            if (n >= 0 && n < lyricsLineViews.size()) {
+                TextView nb = lyricsLineViews.get(n);
+                nb.setTextColor(0xC7FFFFFF);
+                Springs.scale(nb, 1.01f, 0.45f, 0.85f);
+            }
+        }
+        // 手でスクロールした直後は自動スクロールしない
+        if (SystemClock.uptimeMillis() - lyricsLastTouchMs < 4000) return;
+        lyricsScroll.post(() -> {
+            if (!lyricsOpen) return;
+            int y = cur.getTop() - lyricsScroll.getHeight() / 2
+                    + cur.getHeight() / 2;
+            lyricsScroll.smoothScrollTo(0, Math.max(0, y));
+        });
     }
 
     // ---------- 設定シート ----------
@@ -2219,7 +2609,7 @@ public class MainActivity extends Activity {
             chip.setContentDescription(labels[i]
                     + (sel ? "（選択中）" : ""));
             styleLiquid(chip, sel);
-            chip.setOnClickListener(v -> onPick.run(idx));
+            chip.setOnClickListener(v -> { pop(chip, 0.9f); onPick.run(idx); });
             LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(0, dp(42), 1f);
             lp.setMargins(dp(3), dp(3), dp(3), dp(3));
             row.addView(chip, lp);
@@ -2271,7 +2661,7 @@ public class MainActivity extends Activity {
         sw.setTrackDrawable(track);
         sw.setThumbTintList(null);
         sw.setTrackTintList(null);
-        sw.setOnCheckedChangeListener((v, c) -> onChange.run(c));
+        sw.setOnCheckedChangeListener((v, c) -> { pop(sw, 1.18f); onChange.run(c); });
         row.addView(sw);
         row.setOnClickListener(v -> sw.setChecked(!sw.isChecked()));
         parent.addView(row);
@@ -2304,7 +2694,10 @@ public class MainActivity extends Activity {
                                                     boolean fromUser) {
                 if (!fromUser) return;
                 int v = min + p;
-                val.setText(v + unit);
+                if (!(v + unit).equals(val.getText().toString())) {
+                    val.setText(v + unit);
+                    pop(val, 1.12f);
+                }
                 onChange.run(v);
             }
             @Override public void onStartTrackingTouch(SeekBar s) {}
@@ -2576,6 +2969,50 @@ public class MainActivity extends Activity {
         addToggle(sheetContent, "音量ボタン", Prefs.showVolume(this), c -> {
             Prefs.setShowVolume(this, c); applyAppearance();
         });
+
+        // 歌詞（オプション。既定OFF、歌詞ボタンで開いたときだけ取得・表示）
+        sheetContent.addView(sectionLabel("歌詞"));
+        addToggle(sheetContent, "歌詞ボタンを使う",
+                Prefs.lyricsEnabled(this), c -> {
+                    Prefs.setLyricsEnabled(this, c);
+                    applyAppearance();
+                    rebuildSettingsKeepingScroll();
+                });
+        if (Prefs.lyricsEnabled(this)) {
+            sheetContent.addView(tv("歌詞の文字サイズ", 13, 0xE6FFFFFF, false));
+            addChips(sheetContent, new String[]{"小", "中", "大"},
+                    Prefs.lyricsTextSize(this), idx -> {
+                        Prefs.setLyricsTextSize(this, idx);
+                        if (lyricsOpen) renderLyrics();
+                        rebuildSettingsKeepingScroll();
+                    });
+        }
+        TextView lyricsNote = tv("上部の「歌詞」ボタンを押したときだけ、"
+                + "再生中の曲の歌詞をLRCLIB（lrclib.net）から取得して表示します。"
+                + "同期歌詞がある曲は現在行がハイライトされ自動でスクロールします。"
+                + "歌詞が登録されていない曲では見つかりません。"
+                + "取得した歌詞は端末内にキャッシュされます。",
+                11, 0xCCFFFFFF, false);
+        lyricsNote.setGravity(Gravity.LEFT);
+        sheetContent.addView(lyricsNote);
+        if (Prefs.lyricsEnabled(this)) {
+            LiquidTextButton lyricsCacheBtn = new LiquidTextButton(this);
+            lyricsCacheBtn.setText("歌詞キャッシュを消す");
+            lyricsCacheBtn.setTextSize(13);
+            lyricsCacheBtn.setAllCaps(false);
+            lyricsCacheBtn.setTextColor(0xE6FFFFFF);
+            styleLiquid(lyricsCacheBtn, false);
+            lyricsCacheBtn.setOnClickListener(v -> {
+                Lyrics.clearCache(this);
+                lyricsData = null;
+                lyricsTrackKey = "";
+                toast("歌詞キャッシュを消しました");
+            });
+            LinearLayout.LayoutParams lcLp = new LinearLayout.LayoutParams(
+                    LinearLayout.LayoutParams.MATCH_PARENT, dp(42));
+            lcLp.setMargins(0, dp(8), 0, 0);
+            sheetContent.addView(lyricsCacheBtn, lcLp);
+        }
 
         sheetContent.addView(sectionLabel("オーディオビジュアライザー"));
         addToggle(sheetContent, "ビジュアライザーを表示", Prefs.vizEnabled(this), c -> {
@@ -3388,6 +3825,10 @@ public class MainActivity extends Activity {
         if (modeOverlay != null && modeOverlay.getVisibility() == View.VISIBLE) {
             return; // 初回機種モード選択は選んでから進む
         }
+        if (lyricsOpen) {
+            closeLyrics();
+            return;
+        }
         if (sheet != null && sheet.getVisibility() == View.VISIBLE) {
             toggleSheet();
             return;
@@ -3428,6 +3869,10 @@ public class MainActivity extends Activity {
     private void clearTrackUi() {
         title.setText("再生中の曲なし");
         artist.setText("");
+        currentTitle = "";
+        currentArtist = "";
+        currentAlbum = "";
+        if (lyricsOpen) renderLyrics();
         currentArt = null;
         applyAppearance();
         durationMs = 0;
@@ -3513,10 +3958,13 @@ public class MainActivity extends Activity {
     }
 
     private void showStatus(String msg, String btnLabel, View.OnClickListener l) {
+        boolean changed = statusBox.getVisibility() != View.VISIBLE
+                || !msg.equals(status.getText().toString());
         status.setText(msg);
         actionBtn.setText(btnLabel);
         actionBtn.setOnClickListener(l);
         statusBox.setVisibility(View.VISIBLE);
+        if (changed && resumed) floatIn(statusBox);
     }
 
     private void launchMusic() {
@@ -3544,6 +3992,8 @@ public class MainActivity extends Activity {
         artist.setText(a != null ? a : "");
         currentTitle = t != null ? t : "";
         currentArtist = a != null ? a : "";
+        String alb = m.getString(MediaMetadata.METADATA_KEY_ALBUM);
+        currentAlbum = alb != null ? alb : "";
         String trackKey = (t != null ? t : "") + "\n" + (a != null ? a : "");
         progress.setSeed(trackKey);
         visualizer.setSeed(trackKey);
@@ -3590,6 +4040,7 @@ public class MainActivity extends Activity {
         applyAppearance();
         updateProgress();
         MusicWidgetProvider.updateAll(this);
+        if (trackChanged && lyricsOpen) fetchLyrics();
         if (trackChanged && !currentTitle.isEmpty() && resumed) {
             islandEvent("", -1f);
         }
@@ -4007,6 +4458,20 @@ public class MainActivity extends Activity {
         if (wasPlaying != playing && resumed && !currentTitle.isEmpty()) {
             islandEvent(playing ? "再生中" : "一時停止", -1f);
         }
+        if (wasPlaying != playing && resumed && !aodDimmed) {
+            // 再生/一時停止で操作まわり全体が小さく弾む
+            if (transportRow != null) {
+                transportRow.setScaleX(playing ? 0.985f : 1.015f);
+                transportRow.setScaleY(playing ? 1.02f : 0.99f);
+                Springs.scaleXY(transportRow, 1f, 1f, 0.45f, 0.62f);
+            }
+            pop(title, playing ? 1.03f : 0.985f);
+            if (seekBox != null) pop(seekBox, 1.015f);
+            if (volumeRow != null
+                    && volumeRow.getVisibility() == View.VISIBLE) {
+                pop(volumeRow, 1.02f);
+            }
+        }
         visualizer.setPlaying(playing);
         updateFrameLoop();
         updateProgress();
@@ -4031,6 +4496,7 @@ public class MainActivity extends Activity {
             if (dt > 0) pos += (long) (dt * s.getPlaybackSpeed());
         }
         if (pos < 0) pos = 0;
+        if (lyricsOpen) updateLyricsPosition(pos);
         if (durationMs <= 0) {
             progress.setFraction(0f);
             elapsed.setText(fmt(pos));
@@ -4075,6 +4541,7 @@ public class MainActivity extends Activity {
             audio.adjustStreamVolume(AudioManager.STREAM_MUSIC,
                     up ? AudioManager.ADJUST_RAISE : AudioManager.ADJUST_LOWER, 0);
         } catch (Exception ignored) {}
+        pop(up ? volUpBtn : volDownBtn, 0.88f);
         updateVolLabel();
         showVolumeOverlay();
     }
@@ -4283,7 +4750,11 @@ public class MainActivity extends Activity {
         try {
             int cur = audio.getStreamVolume(AudioManager.STREAM_MUSIC);
             int max = audio.getStreamMaxVolume(AudioManager.STREAM_MUSIC);
-            volLabel.setText(max > 0 ? "音量 " + (cur * 100 / max) + "%" : "");
+            String volText = max > 0 ? "音量 " + (cur * 100 / max) + "%" : "";
+            if (!volText.equals(volLabel.getText().toString())) {
+                volLabel.setText(volText);
+                if (resumed) pop(volLabel, 1.16f);
+            }
         } catch (Exception ignored) {}
     }
 
