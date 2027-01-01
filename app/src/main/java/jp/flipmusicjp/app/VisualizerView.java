@@ -48,6 +48,16 @@ final class VisualizerView extends View {
 
     /** 円形モード（放射状バー）。 */
     void setCircular(boolean v) { if (circular != v) { circular = v; invalidate(); } }
+
+    // 個人調整（1.0=既定）
+    private float tuneHeight = 1f, tuneThick = 1f, tuneSens = 1f,
+            tuneAlpha = 1f, tuneSpeed = 1f;
+    void setTuning(float height, float thick, float sens,
+                   float alpha, float speed) {
+        tuneHeight = height; tuneThick = thick; tuneSens = sens;
+        tuneAlpha = alpha; tuneSpeed = speed;
+        invalidate();
+    }
     private boolean loopOn = false;
 
     // 表示レベル（平滑化済み）と目標レベル
@@ -349,9 +359,10 @@ final class VisualizerView extends View {
         }
         float sum = 0f;
         for (int i = 0; i < BANDS; i++) {
-            float t = targets[i];
+            float t = Math.min(1.2f, targets[i] * tuneSens);
             // アタック速く、リリースゆっくり
-            float k = t > levels[i] ? 0.55f : 0.16f;
+            float k = Math.min(0.95f,
+                    (t > levels[i] ? 0.55f : 0.16f) * tuneSpeed);
             levels[i] += (t - levels[i]) * k;
             // ピークは即座に追従し、ゆっくり落ちる（呼吸感）
             peaks[i] = Math.max(levels[i], peaks[i] - 0.008f);
@@ -364,7 +375,7 @@ final class VisualizerView extends View {
 
     /** 再生状態連動のシミュレーション（実音声解析ではない）。 */
     private void simulate() {
-        float t = SystemClock.elapsedRealtime() / 1000f;
+        float t = SystemClock.elapsedRealtime() / 1000f * tuneSpeed;
         // 拍のうねり（低域ほど強く）
         float beat = (float) Math.pow(
                 0.5 + 0.5 * Math.sin(t * tempoHz * Math.PI * 2), 3);
@@ -391,18 +402,16 @@ final class VisualizerView extends View {
         float padX = 12 * dp;
         float trackW = w - padX * 2;
         float step = trackW / BANDS;
-        float barW = Math.min(4.6f * dp, step * 0.68f);
+        float barW = Math.min(4.6f * dp * tuneThick, step * 0.92f);
         float baseY = h - 2 * dp;
-        float maxH = h - 6 * dp;
-        // 背景ジャケットと分離する暗い下敷き（コントラスト確保）
-        paint.setShader(null);
-        paint.setColor(0x40000000);
-        rect.set(padX - 6 * dp, 1 * dp, w - padX + 6 * dp, h - 1 * dp);
-        canvas.drawRoundRect(rect, 10 * dp, 10 * dp, paint);
+        float maxH = (h - 6 * dp) * tuneHeight;
+        // バーだけ表示（下敷き・背景プレートは付けない）
         // 下が濃く上が淡いアクセントのグラデーション
         paint.setShader(new LinearGradient(0, baseY - maxH, 0, baseY,
-                Appearance.withAlpha(accent, 255),
-                Appearance.withAlpha(accent, 150),
+                Appearance.withAlpha(accent,
+                        (int) Math.min(255, 255 * tuneAlpha)),
+                Appearance.withAlpha(accent,
+                        (int) Math.min(255, 150 * tuneAlpha)),
                 android.graphics.Shader.TileMode.CLAMP));
         for (int i = 0; i < BANDS; i++) {
             float cx = padX + step * (i + 0.5f);
@@ -420,26 +429,22 @@ final class VisualizerView extends View {
             rect.set(cx - barW / 2, py - 2.2f * dp, cx + barW / 2, py);
             canvas.drawRoundRect(rect, barW / 2, barW / 2, paint);
         }
-        // ベースライン（静かなときも居場所が分かる細い線）
-        paint.setColor(0x59FFFFFF);
-        rect.set(padX, baseY - 0.7f * dp, padX + trackW, baseY + 0.7f * dp);
-        canvas.drawRoundRect(rect, dp, dp, paint);
     }
 
     /** 円形ビジュアライザー: 中心から放射状に伸びるバー＋呼吸する核。 */
     private void drawCircular(Canvas canvas, int w, int h, float dp) {
         float cx = w / 2f, cy = h / 2f;
         float baseR = Math.min(w, h) * 0.22f;
-        float maxLen = Math.min(w, h) * 0.30f;
+        float maxLen = Math.min(w, h) * 0.30f * tuneHeight;
         paint.setShader(null);
         paint.setStyle(Paint.Style.STROKE);
         paint.setStrokeCap(Paint.Cap.ROUND);
-        paint.setStrokeWidth(3.6f * dp);
+        paint.setStrokeWidth(3.6f * dp * tuneThick);
         for (int i = 0; i < BANDS; i++) {
             double ang = Math.PI * 2 * i / BANDS - Math.PI / 2;
             float len = 2.5f * dp + levels[i] * maxLen;
-            paint.setColor(Appearance.withAlpha(accent,
-                    150 + (int) (105 * levels[i])));
+            paint.setColor(Appearance.withAlpha(accent, (int) Math.min(255,
+                    (150 + 105 * levels[i]) * tuneAlpha)));
             canvas.drawLine(
                     cx + (float) Math.cos(ang) * baseR,
                     cy + (float) Math.sin(ang) * baseR,

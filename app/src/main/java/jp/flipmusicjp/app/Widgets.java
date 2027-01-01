@@ -1,6 +1,5 @@
 package jp.flipmusicjp.app;
 
-import android.animation.ValueAnimator;
 import android.content.Context;
 import android.graphics.Bitmap;
 import android.graphics.Canvas;
@@ -16,7 +15,6 @@ import android.util.TypedValue;
 import android.view.MotionEvent;
 import android.widget.Button;
 import android.widget.LinearLayout;
-import android.view.animation.DecelerateInterpolator;
 import android.view.View;
 
 final class GlassBackdrop {
@@ -413,8 +411,8 @@ final class TransportButton extends View {
     private float glowLevel = 0f; // ビジュアライザー連動のグロー強さ 0..1
     private float morph = 0f; // 0=再生三角 1=一時停止バー（頂点補間）
     private float iconPop = 1f; // 再生切替時のアイコンの跳ね
-    private ValueAnimator morphAnim;
-    private ValueAnimator popAnim;
+    private final Object morphKey = new Object();
+    private final Object popKey = new Object();
     private boolean morphEnabled = true;
     private boolean inCapsule = false;
     private float lastTouchX, lastTouchY;
@@ -426,7 +424,7 @@ final class TransportButton extends View {
     /** 常時オン風の減光中など、動きを止めたいときに使う。 */
     void setMorphEnabled(boolean enabled) {
         morphEnabled = enabled;
-        if (!enabled && morphAnim != null) morphAnim.cancel();
+        if (!enabled) Springs.cancel(morphKey);
     }
 
     /** 再生ボタン背後の淡いグロー（ビジュアライザーの全体レベル）。 */
@@ -472,33 +470,21 @@ final class TransportButton extends View {
             this.playing = playing;
             setContentDescription(playing ? "一時停止" : "再生");
             float target = playing ? 1f : 0f;
-            if (morphAnim != null) morphAnim.cancel();
             if (!morphEnabled) {
+                Springs.cancel(morphKey);
                 morph = target;
                 invalidate();
                 return;
             }
-            // 途中から逆再生できるよう現在値から補間する
-            morphAnim = ValueAnimator.ofFloat(morph, target);
-            morphAnim.setDuration(280);
-            morphAnim.setInterpolator(
-                    new android.view.animation.OvershootInterpolator(1.4f));
-            morphAnim.addUpdateListener(a -> {
-                morph = Math.max(0f, Math.min(1.12f,
-                        (float) a.getAnimatedValue()));
-                invalidate();
-            });
-            morphAnim.start();
-            if (popAnim != null) popAnim.cancel();
-            popAnim = ValueAnimator.ofFloat(0.72f, 1f);
-            popAnim.setDuration(380);
-            popAnim.setInterpolator(
-                    new android.view.animation.OvershootInterpolator(2.4f));
-            popAnim.addUpdateListener(a -> {
-                iconPop = (float) a.getAnimatedValue();
-                invalidate();
-            });
-            popAnim.start();
+            // バネ物理: 途中切り返しでも速度を引き継いで自然に反転する
+            Springs.animate(morphKey, morph, target, 0.32f, 0.72f,
+                    val -> {
+                        morph = Math.max(-0.12f, Math.min(1.12f, val));
+                        invalidate();
+                    }, null);
+            iconPop = 0.72f;
+            Springs.animate(popKey, iconPop, 1f, 0.42f, 0.58f,
+                    val -> { iconPop = val; invalidate(); }, null);
         }
     }
 
@@ -515,9 +501,7 @@ final class TransportButton extends View {
                 invalidate();
                 // リキッドはたわむように約0.96まで、入りは速く
                 float downScale = glassStyle == Glass.MODE_LIQUID ? 0.92f : 0.90f;
-                animate().scaleX(downScale).scaleY(downScale)
-                        .setDuration(100)
-                        .setInterpolator(new DecelerateInterpolator(1.8f)).start();
+                Springs.scale(this, downScale, 0.22f, 0.9f);
                 break;
             case MotionEvent.ACTION_MOVE:
                 if (pressedVisual && glassStyle == Glass.MODE_LIQUID) {
@@ -542,13 +526,10 @@ final class TransportButton extends View {
             case MotionEvent.ACTION_CANCEL:
                 pressedVisual = false;
                 invalidate();
-                // 戻りは少し遅く、小さいオーバーシュートで液体らしく
-                animate().scaleX(1f).scaleY(1f)
-                        .setDuration(glassStyle == Glass.MODE_LIQUID ? 380 : 160)
-                        .setInterpolator(glassStyle == Glass.MODE_LIQUID
-                                ? new android.view.animation.OvershootInterpolator(1.9f)
-                                : new DecelerateInterpolator())
-                        .start();
+                // 戻りはバネで液体らしく（押下の速度を引き継ぐ）
+                Springs.scale(this, 1f,
+                        glassStyle == Glass.MODE_LIQUID ? 0.45f : 0.3f,
+                        glassStyle == Glass.MODE_LIQUID ? 0.55f : 0.85f);
                 break;
         }
         return super.onTouchEvent(e);
@@ -803,19 +784,15 @@ final class GlassButton extends View {
                 if (getWidth() > 0) pressFx = e.getX() / getWidth();
                 if (getHeight() > 0) pressFy = e.getY() / getHeight();
                 invalidate();
-                animate().scaleX(0.96f).scaleY(0.96f).setDuration(90)
-                        .setInterpolator(new DecelerateInterpolator(1.8f)).start();
+                Springs.scale(this, 0.96f, 0.2f, 0.9f);
                 break;
             case MotionEvent.ACTION_UP:
             case MotionEvent.ACTION_CANCEL:
                 pressedVisual = false;
                 invalidate();
-                animate().scaleX(1f).scaleY(1f)
-                        .setDuration(glassStyle == Glass.MODE_LIQUID ? 230 : 120)
-                        .setInterpolator(glassStyle == Glass.MODE_LIQUID
-                                ? new android.view.animation.OvershootInterpolator(1.3f)
-                                : new DecelerateInterpolator())
-                        .start();
+                Springs.scale(this, 1f,
+                        glassStyle == Glass.MODE_LIQUID ? 0.38f : 0.28f,
+                        glassStyle == Glass.MODE_LIQUID ? 0.65f : 0.85f);
                 break;
         }
         return super.onTouchEvent(e);
@@ -1030,8 +1007,7 @@ final class LiquidCapsuleLayout extends LinearLayout {
                     pressed = true;
                     pressFx = getWidth() > 0 ? e.getX() / getWidth() : 0.5f;
                     pressFy = getHeight() > 0 ? e.getY() / getHeight() : 0.5f;
-                    animate().scaleX(0.985f).scaleY(0.985f).setDuration(90)
-                            .setInterpolator(new DecelerateInterpolator(1.8f)).start();
+                    Springs.scale(this, 0.985f, 0.2f, 0.9f);
                     invalidate();
                     break;
                 case MotionEvent.ACTION_MOVE:
@@ -1044,10 +1020,7 @@ final class LiquidCapsuleLayout extends LinearLayout {
                 case MotionEvent.ACTION_UP:
                 case MotionEvent.ACTION_CANCEL:
                     pressed = false;
-                    animate().scaleX(1f).scaleY(1f).setDuration(280)
-                            .setInterpolator(
-                                    new android.view.animation.OvershootInterpolator(1.15f))
-                            .start();
+                    Springs.scale(this, 1f, 0.42f, 0.68f);
                     invalidate();
                     break;
             }
@@ -1107,19 +1080,15 @@ final class LiquidTextButton extends Button {
                 pressedVisual = true;
                 if (getWidth() > 0) pressFx = e.getX() / getWidth();
                 if (getHeight() > 0) pressFy = e.getY() / getHeight();
-                animate().scaleX(0.97f).scaleY(0.97f).setDuration(90)
-                        .setInterpolator(new DecelerateInterpolator(1.8f)).start();
+                Springs.scale(this, 0.97f, 0.2f, 0.9f);
                 invalidate();
                 break;
             case MotionEvent.ACTION_UP:
             case MotionEvent.ACTION_CANCEL:
                 pressedVisual = false;
-                animate().scaleX(1f).scaleY(1f)
-                        .setDuration(glassStyle == Glass.MODE_LIQUID ? 280 : 120)
-                        .setInterpolator(glassStyle == Glass.MODE_LIQUID
-                                ? new android.view.animation.OvershootInterpolator(1.15f)
-                                : new DecelerateInterpolator())
-                        .start();
+                Springs.scale(this, 1f,
+                        glassStyle == Glass.MODE_LIQUID ? 0.4f : 0.28f,
+                        glassStyle == Glass.MODE_LIQUID ? 0.68f : 0.85f);
                 invalidate();
                 break;
         }
@@ -1143,9 +1112,12 @@ final class LiquidTextButton extends Button {
             veil.setStyle(Paint.Style.FILL);
             // 選択中は不透明アクセント＋白リングで一目で分かるようにし、
             // 未選択は暗いベール＋細い輪郭に落として差をはっきりさせる
+            // ベールは半透明にして下のAGSLガラス（屈折）が透けて見える
+            // ようにする。不透明だとチップだけ質感が浮いてしまう
             veil.setColor(selectedChip
-                    ? Appearance.darkenForWhite(accent)
-                    : (pressedVisual ? 0x8C000000 : 0x73000000));
+                    ? Appearance.withAlpha(
+                            Appearance.darkenForWhite(accent), 0xC4)
+                    : (pressedVisual ? 0x59000000 : 0x40000000));
             RectF inner = new RectF(b);
             inner.inset(1f * dp, 1f * dp);
             canvas.drawPath(Glass.shapePath(inner, radius), veil);
@@ -1208,8 +1180,9 @@ final class IslandView extends View {
     private int accent = 0xFF8B9DFF;
     private float volumeFrac = -1f; // >=0 のとき音量バー表示
     private float morph = 0f; // 0=小型 1=展開（オーバーシュートで1超えあり）
-    private android.animation.ValueAnimator morphAnim;
-    private android.animation.ValueAnimator popAnim;
+    private final Object morphKey = new Object();
+    private final Object thumbPopKey = new Object();
+    private final Object playPopKey = new Object();
     // モーフィング中は展開サイズで測ってピルだけ描画で伸縮させる。
     // 毎フレーム requestLayout すると親全体の再レイアウトと
     // オーバーレイの updateViewLayout（WindowManagerへのIPC）が走り、
@@ -1296,31 +1269,15 @@ final class IslandView extends View {
     }
 
     private void popThumb() {
-        if (popAnim != null) popAnim.cancel();
-        android.animation.ValueAnimator a =
-                android.animation.ValueAnimator.ofFloat(0.58f, 1f);
-        a.setDuration(480);
-        a.setInterpolator(new android.view.animation.OvershootInterpolator(2.8f));
-        a.addUpdateListener(v -> {
-            thumbPop = (float) v.getAnimatedValue();
-            invalidate();
-        });
-        popAnim = a;
-        a.start();
+        thumbPop = 0.58f;
+        Springs.animate(thumbPopKey, thumbPop, 1f, 0.5f, 0.52f,
+                val -> { thumbPop = val; invalidate(); }, null);
     }
 
     private void popPlay() {
-        if (popAnim != null) popAnim.cancel();
-        android.animation.ValueAnimator a =
-                android.animation.ValueAnimator.ofFloat(0.52f, 1f);
-        a.setDuration(420);
-        a.setInterpolator(new android.view.animation.OvershootInterpolator(3.0f));
-        a.addUpdateListener(v -> {
-            playPop = (float) v.getAnimatedValue();
-            invalidate();
-        });
-        popAnim = a;
-        a.start();
+        playPop = 0.52f;
+        Springs.animate(playPopKey, playPop, 1f, 0.45f, 0.5f,
+                val -> { playPop = val; invalidate(); }, null);
     }
     void setLevel(float v) {
         float nv = Math.max(0f, Math.min(1f, v));
@@ -1348,31 +1305,26 @@ final class IslandView extends View {
     }
 
     private void animateMorph(float target) {
-        if (morphAnim != null) morphAnim.cancel();
         // 展開サイズで一度だけ測り直し、あとは描画だけで伸縮させる
         // （毎フレームの再レイアウト／オーバーレイIPCがカクつきの主因）
         if (!measureExpanded) {
             measureExpanded = true;
             requestLayout();
         }
-        morphAnim = android.animation.ValueAnimator.ofFloat(morph, target);
-        morphAnim.setDuration(target > morph ? 340 : 280);
-        morphAnim.setInterpolator(
-                new android.view.animation.OvershootInterpolator(1.7f));
-        morphAnim.addUpdateListener(a -> {
-            morph = Math.max(0f, Math.min(1.08f, (float) a.getAnimatedValue()));
-            invalidate();
-        });
-        morphAnim.addListener(new android.animation.AnimatorListenerAdapter() {
-            @Override public void onAnimationEnd(
-                    android.animation.Animator animation) {
-                if (target == 0f && measureExpanded) {
-                    measureExpanded = false;
-                    requestLayout();
-                }
-            }
-        });
-        morphAnim.start();
+        // バネ物理モーフィング: 開閉の切り返しでも速度を引き継ぎ、
+        // iOSの島のように液体らしく伸縮して収まる
+        Springs.animate(morphKey, morph, target,
+                target > morph ? 0.48f : 0.42f, 0.72f,
+                val -> {
+                    morph = Math.max(-0.06f, Math.min(1.1f, val));
+                    invalidate();
+                },
+                () -> {
+                    if (target == 0f && measureExpanded) {
+                        measureExpanded = false;
+                        requestLayout();
+                    }
+                });
     }
 
     @Override protected void onMeasure(int wSpec, int hSpec) {

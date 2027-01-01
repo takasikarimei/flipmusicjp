@@ -140,6 +140,7 @@ public class MainActivity extends Activity {
     private String artCacheKey = "";
     private Bitmap artCacheBmp = null;
     private int artRequestSeq = 0;
+    private volatile String artDiag = "ジャケット取得: まだ試していません";
     private final GlassBackdrop glassBackdrop = new GlassBackdrop();
     private Bitmap glassArtSource = null; // ぼかしキャッシュの元ジャケット
     // ジャケット連動カラー（抽出はジャケットごとに1回だけ）
@@ -1123,6 +1124,9 @@ public class MainActivity extends Activity {
         visualizer.setEnabledViz(vizOn);
         visualizer.setBarsVisible(vizOn && vizStyle != 1);
         visualizer.setCircular(Prefs.vizShape(this) == 1);
+        visualizer.setTuning(Prefs.vizHeight(this) / 100f,
+                Prefs.vizThick(this) / 100f, Prefs.vizSens(this) / 100f,
+                Prefs.vizAlpha(this) / 100f, Prefs.vizSpeed(this) / 100f);
         if (island != null) {
             // 設定シート表示中はアイランドを隠す（位置プレビュー中を除く）
             boolean sheetOpen = sheet != null
@@ -1374,13 +1378,18 @@ public class MainActivity extends Activity {
 
     /** 下部ほど濃いスクリム。最下段だけ抽出色を暗くして僅かに混ぜる。 */
     private GradientDrawable scrim(int accent) {
+        boolean cover = coverMode && !compactMode;
         int tinted = Appearance.withAlpha(
-                Appearance.mix(Color.BLACK, accent, 0.16f), 0xD9);
-        // カバー画面は上部にタイトル帯があるため、上端スクリムを濃くする
-        int topScrim = (coverMode && !compactMode) ? 0x73000000 : 0x40000000;
+                Appearance.mix(Color.BLACK, accent, 0.16f),
+                cover ? 0xB3 : 0xD9);
+        // カバー画面はジャケットをなるべく見せるためスクリムを薄くする
+        // （タイトル帯と操作部が読める最低限だけ残す）
+        int topScrim = cover ? 0x4D000000 : 0x40000000;
         GradientDrawable g = new GradientDrawable(
                 GradientDrawable.Orientation.TOP_BOTTOM,
-                new int[]{topScrim, 0x1F000000, 0x26000000,
+                cover ? new int[]{topScrim, 0x0D000000, 0x14000000,
+                        0x59000000, 0x99000000, tinted}
+                      : new int[]{topScrim, 0x1F000000, 0x26000000,
                         0x73000000, 0xB8000000, tinted});
         g.setGradientType(GradientDrawable.LINEAR_GRADIENT);
         return g;
@@ -1849,23 +1858,15 @@ public class MainActivity extends Activity {
             panel.setScaleX(0.92f);
             panel.setScaleY(0.94f);
             panel.setTranslationY(dp(24));
-            sheet.animate().alpha(1f).setDuration(220).start();
-            panel.animate().scaleX(1f).scaleY(1f).translationY(0f)
-                    .setDuration(360)
-                    .setInterpolator(new android.view.animation.OvershootInterpolator(0.8f))
-                    .start();
+            Springs.alpha(sheet, 1f, 0.35f, 1f, null);
+            Springs.viewIn(panel, 0L, 0.5f, 0.82f);
         } else {
             islandPreviewing = false;
             // 閉じるときも小さく沈んで消える（出現モーフの逆再生）
             LinearLayout panel = (LinearLayout) sheet.getChildAt(1);
-            sheet.animate().alpha(0f).setDuration(200).start();
-            panel.animate().scaleX(0.94f).scaleY(0.95f)
-                    .translationY(dp(20)).setDuration(240)
-                    .setInterpolator(
-                            new android.view.animation.AccelerateInterpolator(1.4f))
-                    .withEndAction(() -> {
-                        if (!settingsOpen) sheet.setVisibility(View.GONE);
-                    }).start();
+            Springs.alpha(sheet, 0f, 0.32f, 1f,
+                    () -> { if (!settingsOpen) sheet.setVisibility(View.GONE); });
+            Springs.scale(panel, 0.94f, 0.38f, 0.9f);
             applyAppearance(); // アイランド表示を戻す
             resetAodIdleTimer();
         }
@@ -1948,19 +1949,19 @@ public class MainActivity extends Activity {
         // つまみはガラス球風、トラックは溝（リキッド素材に統一）
         GradientDrawable thumb = new GradientDrawable(
                 GradientDrawable.Orientation.TL_BR,
-                new int[]{0xFFFFFFFF, 0xD9FFFFFF, 0xBFFFFFFF});
+                new int[]{0xFFFFFFFF, 0xE6FFFFFF, 0x99FFFFFF});
         thumb.setShape(GradientDrawable.OVAL);
-        thumb.setStroke(Math.max(1, dp(1)), 0x59FFFFFF);
+        thumb.setStroke(Math.max(1, dp(1)), 0x8CFFFFFF);
         sw.setThumbDrawable(thumb);
         GradientDrawable trackOn = new GradientDrawable(
                 GradientDrawable.Orientation.TOP_BOTTOM,
-                new int[]{Appearance.withAlpha(accent, 0xE6),
-                        Appearance.withAlpha(accent, 0x99)});
+                new int[]{Appearance.withAlpha(accent, 0xCC),
+                        Appearance.withAlpha(accent, 0x73)});
         trackOn.setCornerRadius(dp(999));
         trackOn.setStroke(Math.max(1, dp(1)), 0x59FFFFFF);
         GradientDrawable trackOff = new GradientDrawable(
                 GradientDrawable.Orientation.TOP_BOTTOM,
-                new int[]{0x40FFFFFF, 0x26FFFFFF});
+                new int[]{0x33FFFFFF, 0x14FFFFFF});
         trackOff.setCornerRadius(dp(999));
         trackOff.setStroke(Math.max(1, dp(1)), 0x33FFFFFF);
         android.graphics.drawable.StateListDrawable track =
@@ -2202,6 +2203,9 @@ public class MainActivity extends Activity {
                 11, 0xCCFFFFFF, false);
         artNote.setGravity(Gravity.LEFT);
         sheetContent.addView(artNote);
+        TextView artDiagView = tv(artDiag, 11, 0x99FFFFFF, false);
+        artDiagView.setGravity(Gravity.LEFT);
+        sheetContent.addView(artDiagView);
 
         // ボタン
         sheetContent.addView(sectionLabel("ボタンスタイル"));
@@ -2300,6 +2304,27 @@ public class MainActivity extends Activity {
         TextView vizNote = tv(vizState, 11, 0xCCFFFFFF, false);
         vizNote.setGravity(Gravity.LEFT);
         sheetContent.addView(vizNote);
+        // 個人調整スライダー（動かすと即反映・保存）
+        addSliderRow(sheetContent, "ビジュアライザーの高さ", 30, 200,
+                Prefs.vizHeight(this), "%", v -> {
+                    Prefs.setVizHeight(this, v); applyAppearance();
+                });
+        addSliderRow(sheetContent, "ビジュアライザーの太さ", 30, 200,
+                Prefs.vizThick(this), "%", v -> {
+                    Prefs.setVizThick(this, v); applyAppearance();
+                });
+        addSliderRow(sheetContent, "ビジュアライザーの感度", 30, 200,
+                Prefs.vizSens(this), "%", v -> {
+                    Prefs.setVizSens(this, v); applyAppearance();
+                });
+        addSliderRow(sheetContent, "ビジュアライザーの濃さ", 30, 200,
+                Prefs.vizAlpha(this), "%", v -> {
+                    Prefs.setVizAlpha(this, v); applyAppearance();
+                });
+        addSliderRow(sheetContent, "ビジュアライザーの速度", 30, 200,
+                Prefs.vizSpeed(this), "%", v -> {
+                    Prefs.setVizSpeed(this, v); applyAppearance();
+                });
 
         sheetContent.addView(sectionLabel("常時オン風モード"));
         addToggle(sheetContent, "無操作15秒で減光して常時表示", Prefs.aodMode(this), c -> {
@@ -2693,9 +2718,9 @@ public class MainActivity extends Activity {
         autoShowCheck.setButtonTintList(ColorStateList.valueOf(accent));
         GradientDrawable autoShowCheckBg = new GradientDrawable(
                 GradientDrawable.Orientation.TL_BR,
-                new int[]{0x2EFFFFFF, 0x14FFFFFF});
+                new int[]{0x26FFFFFF, 0x0DFFFFFF});
         autoShowCheckBg.setCornerRadius(dp(999));
-        autoShowCheckBg.setStroke(Math.max(1, dp(1)), 0x40FFFFFF);
+        autoShowCheckBg.setStroke(Math.max(1, dp(1)), 0x59FFFFFF);
         autoShowCheck.setBackground(autoShowCheckBg);
         autoShowCheck.setPadding(dp(12), dp(8), dp(12), dp(8));
         autoShowCheck.setChecked(Prefs.autoShow(this));
@@ -2711,9 +2736,9 @@ public class MainActivity extends Activity {
         onlyPlayingCheck.setButtonTintList(ColorStateList.valueOf(accent));
         GradientDrawable onlyPlayingCheckBg = new GradientDrawable(
                 GradientDrawable.Orientation.TL_BR,
-                new int[]{0x2EFFFFFF, 0x14FFFFFF});
+                new int[]{0x26FFFFFF, 0x0DFFFFFF});
         onlyPlayingCheckBg.setCornerRadius(dp(999));
-        onlyPlayingCheckBg.setStroke(Math.max(1, dp(1)), 0x40FFFFFF);
+        onlyPlayingCheckBg.setStroke(Math.max(1, dp(1)), 0x59FFFFFF);
         onlyPlayingCheck.setBackground(onlyPlayingCheckBg);
         onlyPlayingCheck.setPadding(dp(12), dp(8), dp(12), dp(8));
         onlyPlayingCheck.setChecked(Prefs.onlyPlaying(this));
@@ -2794,9 +2819,7 @@ public class MainActivity extends Activity {
                 root.setPivotY(0f);
                 root.setScaleX(0.94f);
                 root.setScaleY(0.94f);
-                root.animate().scaleX(1f).scaleY(1f).setDuration(420)
-                        .setInterpolator(new android.view.animation
-                                .OvershootInterpolator(0.9f)).start();
+                Springs.scale(root, 1f, 0.55f, 0.78f);
             }
         }
     }
@@ -3086,7 +3109,15 @@ public class MainActivity extends Activity {
      */
     private void requestEnhancedArt(String artKey, String artUri, Bitmap fallback) {
         final int seq = ++artRequestSeq;
+        final String title0 = currentTitle;
+        final String artist0 = currentArtist;
         artExecutor.execute(() -> {
+            long t0 = System.currentTimeMillis();
+            StringBuilder diag = new StringBuilder("ジャケット取得: ");
+            diag.append(artUri == null ? "URIなし"
+                    : artUri.contains("scdn.co") ? "Spotify URIあり"
+                    : artUri.startsWith("content://") ? "content URI"
+                    : "http URI");
             Bitmap best = fallback;
             // Spotifyの画像CDNはURL中のサイズコード差し替えで
             // 高解像度版（640px）がログイン無しで取れる場合がある。
@@ -3104,12 +3135,44 @@ public class MainActivity extends Activity {
                         fromUri.getHeight()) >= 640) break;
             }
             if (fromUri == null) fromUri = loadArtUri(artUri);
+            if (fromUri != null) {
+                diag.append(" → URIから").append(fromUri.getWidth())
+                        .append("px取得");
+            }
+            // SpotifyのメタデータURIが無い/小さい場合は、曲名+アーティストで
+            // iTunes Search（認証不要）から高解像度ジャケットを探す
+            if ((fromUri == null || Math.max(fromUri.getWidth(),
+                    fromUri.getHeight()) < 600)
+                    && title0 != null && !title0.isEmpty()) {
+                Bitmap it = loadItunesArt(title0, artist0);
+                if (it != null && (fromUri == null
+                        || Math.max(it.getWidth(), it.getHeight())
+                                > Math.max(fromUri.getWidth(),
+                                        fromUri.getHeight()))) {
+                    fromUri = it;
+                    diag.append(" → iTunesから").append(it.getWidth())
+                            .append("px取得");
+                } else {
+                    diag.append(" → iTunesでも見つからず");
+                }
+            }
             if (fromUri != null && (best == null
                     || Math.max(fromUri.getWidth(), fromUri.getHeight())
                             > Math.max(best.getWidth(), best.getHeight()))) {
                 best = fromUri;
+                // 段階表示: 高解像度版を先に出し、処理後に差し替える
+                final Bitmap stage = best;
+                runOnUiThread(() -> {
+                    if (seq == artRequestSeq && currentArt != stage) {
+                        currentArt = stage;
+                        applyAppearance();
+                    }
+                });
             }
             Bitmap enhanced = enhanceArt(best);
+            diag.append("（").append(System.currentTimeMillis() - t0)
+                    .append("ms）");
+            artDiag = diag.toString();
             if (enhanced == null) return;
             runOnUiThread(() -> {
                 if (seq != artRequestSeq) return;
@@ -3145,6 +3208,42 @@ public class MainActivity extends Activity {
             }
         }
         return out;
+    }
+
+    /**
+     * iTunes Search API（認証不要）で曲名+アーティストから
+     * 高解像度ジャケット（最大1200px）を探す。見つからなければnull。
+     */
+    private Bitmap loadItunesArt(String title, String artist) {
+        try {
+            String term = title + (artist != null && !artist.isEmpty()
+                    ? " " + artist.split(",")[0].trim() : "");
+            String url = "https://itunes.apple.com/search?media=music"
+                    + "&entity=song&limit=1&term="
+                    + java.net.URLEncoder.encode(term, "UTF-8");
+            java.net.HttpURLConnection conn = (java.net.HttpURLConnection)
+                    new java.net.URL(url).openConnection();
+            conn.setConnectTimeout(4000);
+            conn.setReadTimeout(6000);
+            if (conn.getResponseCode() != 200) return null;
+            String json;
+            try (java.io.InputStream in = conn.getInputStream();
+                 java.io.ByteArrayOutputStream bos =
+                         new java.io.ByteArrayOutputStream()) {
+                byte[] buf = new byte[8192];
+                int n;
+                while ((n = in.read(buf)) > 0) bos.write(buf, 0, n);
+                json = bos.toString("UTF-8");
+            }
+            java.util.regex.Matcher m = java.util.regex.Pattern
+                    .compile("\"artworkUrl100\"\\s*:\\s*\"([^\"]+)\"")
+                    .matcher(json);
+            if (!m.find()) return null;
+            String art = m.group(1).replace("100x100bb", "1200x1200bb");
+            return loadArtUri(art);
+        } catch (Exception e) {
+            return null;
+        }
     }
 
     /** メタデータURI（content:// または http(s)://）から画像を読む。 */
@@ -3204,9 +3303,11 @@ public class MainActivity extends Activity {
         if (src == null || src.isRecycled()) return null;
         try {
             int maxDim = Math.max(src.getWidth(), src.getHeight());
-            int target = maxDim < 1440
-                    ? Math.min(1920, Math.max(1440, maxDim * 3))
-                    : Math.min(maxDim, 1920);
+            // 高速化: 上限1280px（カバー720px・メイン1080px幅には十分）で、
+            // 処理画素数を従来の約半分にする
+            int target = maxDim < 960
+                    ? Math.min(1280, Math.max(960, maxDim * 2))
+                    : Math.min(maxDim, 1280);
             Bitmap scaled = src;
             if (target != maxDim) {
                 float sc = (float) target / maxDim;
@@ -3217,10 +3318,8 @@ public class MainActivity extends Activity {
             int w = scaled.getWidth(), h = scaled.getHeight();
             int[] px = new int[w * h];
             scaled.getPixels(px, 0, w, 0, 0, w, h);
-            // 1段目: 半径2・強め（補正は±30まででハローを抑える）
-            unsharp(px, w, h, 2, 0.9f, 30);
-            // 2段目: 半径1・細部だけ軽く
-            unsharp(px, w, h, 1, 0.45f, 18);
+            // 高速化のため1段だけ（半径1・補正±24まででハローを抑える）
+            unsharp(px, w, h, 1, 0.7f, 24);
             Bitmap out = Bitmap.createBitmap(w, h, Bitmap.Config.ARGB_8888);
             out.setPixels(px, 0, w, 0, 0, w, h);
             return out;
@@ -3264,23 +3363,17 @@ public class MainActivity extends Activity {
         for (int i = 0; i < views.length; i++) {
             View v = views[i];
             if (v == null || v.getVisibility() != View.VISIBLE) continue;
-            v.animate().cancel();
             v.setAlpha(0f);
             v.setTranslationY(dp(auto ? 10 : 20));
             v.setScaleX(auto ? 0.98f : 0.95f);
             v.setScaleY(auto ? 0.98f : 0.95f);
-            v.animate().alpha(1f).translationY(0f).scaleX(1f).scaleY(1f)
-                    .setStartDelay(auto ? i * 25L : i * 65L)
-                    .setDuration(auto ? 280 : 480)
-                    .setInterpolator(new android.view.animation
-                            .OvershootInterpolator(auto ? 0.9f : 1.15f))
-                    .start();
+            Springs.viewIn(v, auto ? i * 25L : i * 60L,
+                    auto ? 0.42f : 0.58f, 0.82f);
         }
     }
 
     /** 曲が変わったときの小さなクロスフェード（ジャケット＋曲名）。 */
     private void crossfadeTrack() {
-        bgView.animate().cancel();
         bgView.setAlpha(aodDimmed ? 1f : 0.08f);
         // 顔が沈まないよう上寄りを軸に、ほんの少しだけ寄って戻る
         bgView.setPivotX(bgView.getWidth() / 2f);
@@ -3288,37 +3381,21 @@ public class MainActivity extends Activity {
         float from = aodDimmed ? 1f : 1.07f;
         bgView.setScaleX(from);
         bgView.setScaleY(from);
-        bgView.animate().alpha(1f).scaleX(1f).scaleY(1f)
-                .setDuration(650)
-                .setInterpolator(new android.view.animation
-                        .DecelerateInterpolator(1.8f)).start();
+        Springs.viewIn(bgView, 0L, 0.75f, 1f);
         if (aodDimmed) return;
-        title.animate().cancel();
         title.setAlpha(0f);
         title.setTranslationY(dp(18));
         title.setScaleX(0.96f);
         title.setScaleY(0.96f);
-        title.animate().alpha(1f).translationY(0f).scaleX(1f).scaleY(1f)
-                .setStartDelay(40)
-                .setDuration(460)
-                .setInterpolator(new android.view.animation
-                        .OvershootInterpolator(1.2f)).start();
-        artist.animate().cancel();
+        Springs.viewIn(title, 40L, 0.55f, 0.8f);
         artist.setAlpha(0f);
         artist.setTranslationY(dp(14));
-        artist.animate().alpha(1f).translationY(0f).setStartDelay(130)
-                .setDuration(460)
-                .setInterpolator(new android.view.animation
-                        .OvershootInterpolator(1.2f)).start();
+        Springs.viewIn(artist, 120L, 0.55f, 0.85f);
         // 操作カプセルも小さく跳ねて曲変更を知らせる
         if (transportRow != null) {
-            transportRow.animate().cancel();
             transportRow.setScaleX(0.94f);
             transportRow.setScaleY(0.94f);
-            transportRow.animate().scaleX(1f).scaleY(1f)
-                    .setStartDelay(90).setDuration(520)
-                    .setInterpolator(new android.view.animation
-                            .OvershootInterpolator(1.7f)).start();
+            Springs.scaleDelayed(transportRow, 1f, 0.55f, 0.62f, 90L);
         }
     }
 
@@ -3580,7 +3657,6 @@ public class MainActivity extends Activity {
             volumeOverlay.setLayoutParams(lp);
         }
         handler.removeCallbacks(hideVolumeRunnable);
-        volumeOverlay.animate().cancel();
         boolean wasHidden = volumeOverlay.getVisibility() != View.VISIBLE;
         volumeOverlay.setVisibility(View.VISIBLE);
         if (wasHidden) {
@@ -3589,21 +3665,18 @@ public class MainActivity extends Activity {
             volumeOverlay.setPivotY(volumeOverlay.getHeight() / 2f);
             volumeOverlay.setScaleX(0.55f);
             volumeOverlay.setScaleY(0.55f);
-            volumeOverlay.animate().alpha(1f).scaleX(1f).scaleY(1f)
-                    .setDuration(320)
-                    .setInterpolator(new android.view.animation.OvershootInterpolator(1.1f))
-                    .start();
+            volumeOverlay.setAlpha(0f);
+            Springs.viewIn(volumeOverlay, 0L, 0.45f, 0.72f);
         } else {
-            volumeOverlay.animate().alpha(1f).setDuration(140).start();
+            Springs.alpha(volumeOverlay, 1f, 0.25f, 1f, null);
         }
         handler.postDelayed(hideVolumeRunnable, 1600);
     }
 
     private void hideVolumeOverlay() {
         if (volumeOverlay == null) return;
-        volumeOverlay.animate().alpha(0f).setDuration(260)
-                .withEndAction(() -> volumeOverlay.setVisibility(View.GONE))
-                .start();
+        Springs.alpha(volumeOverlay, 0f, 0.35f, 1f,
+                () -> volumeOverlay.setVisibility(View.GONE));
     }
 
     /**

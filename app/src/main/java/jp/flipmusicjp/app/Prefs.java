@@ -161,6 +161,19 @@ final class Prefs {
     static int vizStyle(Context c) { return getInt(c, "viz_style", 2); }
     static void setVizStyle(Context c, int v) { putInt(c, "viz_style", v); }
 
+    /** 個人調整（%）: 高さ・太さ・感度・濃さ・速度。既定100。 */
+    static int vizHeight(Context c) { return clampPct(getInt(c, "viz_height", 100)); }
+    static void setVizHeight(Context c, int v) { putInt(c, "viz_height", clampPct(v)); }
+    static int vizThick(Context c) { return clampPct(getInt(c, "viz_thick", 100)); }
+    static void setVizThick(Context c, int v) { putInt(c, "viz_thick", clampPct(v)); }
+    static int vizSens(Context c) { return clampPct(getInt(c, "viz_sens", 100)); }
+    static void setVizSens(Context c, int v) { putInt(c, "viz_sens", clampPct(v)); }
+    static int vizAlpha(Context c) { return clampPct(getInt(c, "viz_alpha", 100)); }
+    static void setVizAlpha(Context c, int v) { putInt(c, "viz_alpha", clampPct(v)); }
+    static int vizSpeed(Context c) { return clampPct(getInt(c, "viz_speed", 100)); }
+    static void setVizSpeed(Context c, int v) { putInt(c, "viz_speed", clampPct(v)); }
+    private static int clampPct(int v) { return Math.max(30, Math.min(200, v)); }
+
     /** 実音声に反応させる（RECORD_AUDIO権限が必要。既定OFFで、
      *  設定でONにしたときだけ権限を要求する）。 */
     static boolean vizReal(Context c) { return getBool(c, "viz_real", false); }
