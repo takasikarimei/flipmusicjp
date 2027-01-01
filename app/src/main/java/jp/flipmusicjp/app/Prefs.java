@@ -102,6 +102,10 @@ final class Prefs {
     static int bgStyle(Context c) { return getInt(c, "bg_style2", 3); }
     static void setBgStyle(Context c, int v) { putInt(c, "bg_style2", v); }
 
+    /** ボタンスタイル: 0=標準 1=ガラス（屈折風）。既定はガラス。 */
+    static int btnStyle(Context c) { return getInt(c, "btn_style", 1); }
+    static void setBtnStyle(Context c, int v) { putInt(c, "btn_style", v); }
+
     /** ボタン形: 0=丸 1=角丸四角。 */
     static int btnShape(Context c) { return getInt(c, "btn_shape", 0); }
     static void setBtnShape(Context c, int v) { putInt(c, "btn_shape", v); }

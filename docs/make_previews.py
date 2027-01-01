@@ -28,6 +28,25 @@ def rounded_mask(w, h, r):
     d.rounded_rectangle([0, 0, w - 1, h - 1], r, fill=255)
     return m
 
+def glass_circle(d, cx, cy, r, accent=None):
+    """ガラス風ボタン（イメージ）: 半透明＋上部ハイライト＋色収差っぽい縁。"""
+    # 色収差の縁
+    d.ellipse([cx-r-2, cy-r-2, cx+r-2, cy+r-2], outline=(127,231,255,110), width=2)
+    d.ellipse([cx-r+2, cy-r+2, cx+r+2, cy+r+2], outline=(255,143,216,90), width=2)
+    fill = (accent+(120,)) if accent else (255,255,255,52)
+    d.ellipse([cx-r, cy-r, cx+r, cy+r], fill=fill, outline=(255,255,255,170), width=2)
+    # 鏡面ハイライト（上部）
+    d.ellipse([cx-r*0.72, cy-r*0.92, cx+r*0.55, cy-r*0.18], fill=(255,255,255,64))
+    # 下辺の内側シャドウ
+    d.arc([cx-r+3, cy-r+3, cx+r-3, cy+r-3], start=25, end=155, fill=(0,0,0,90), width=5)
+
+def glass_pill(d, box, rad):
+    x0,y0,x1,y1 = box
+    d.rounded_rectangle([x0-2,y0-2,x1-2,y1-2], rad, outline=(127,231,255,100), width=2)
+    d.rounded_rectangle([x0+2,y0+2,x1+2,y1+2], rad, outline=(255,143,216,80), width=2)
+    d.rounded_rectangle(box, rad, fill=(255,255,255,52), outline=(255,255,255,170), width=2)
+    d.rounded_rectangle([x0+6,y0+4,x1-6,y0+(y1-y0)*0.45], rad, fill=(255,255,255,56))
+
 THEMES = [
     ("preview-midnight.png", "ミッドナイト", (139, 157, 255), (20, 27, 61), (5, 6, 15), (94, 234, 212)),
     ("preview-sakura.png", "さくら", (255, 143, 179), (51, 16, 31), (13, 5, 9), (255, 209, 220)),
@@ -56,7 +75,7 @@ for fname, name, accent, top, bottom, secondary in THEMES:
     # 上段: ソース名＋時計＋設定
     d.text((pad, 30), "Spotify", font=font(27), fill=(255,255,255,210))
     d.text((W/2, 30), "23:04", font=font(30, True), fill=(255,255,255), anchor="ma")
-    d.rounded_rectangle([W - pad - 104, 16, W - pad, 74], 29, fill=(255,255,255,38))
+    glass_pill(d, [W - pad - 104, 16, W - pad, 74], 29)
     d.text((W - pad - 52, 45), "設定", font=font(27), fill=(255,255,255), anchor="mm")
     # 曲名・アーティスト
     d.text((W/2, 448), "夜明けのメロディ", font=font(48, True),
@@ -92,14 +111,12 @@ for fname, name, accent, top, bottom, secondary in THEMES:
     radii = [40, 50, 64, 50, 40]
     for i, (cx, r) in enumerate(zip(centers, radii)):
         if i == 2:
-            d.ellipse([cx-r-8, cy-r-8, cx+r+8, cy+r+8], fill=accent+(80,))
-            d.ellipse([cx-r, cy-r, cx+r, cy+r], fill=accent)
-            icon = (17,17,17)
+            glass_circle(d, cx, cy, r, accent=accent)
+            icon = (255,255,255)
             d.rounded_rectangle([cx-23, cy-30, cx-7, cy+30], 6, fill=icon)
             d.rounded_rectangle([cx+7, cy-30, cx+23, cy+30], 6, fill=icon)
             continue
-        d.ellipse([cx-r, cy-r, cx+r, cy+r], fill=(255,255,255,42),
-                  outline=(255,255,255,60), width=2)
+        glass_circle(d, cx, cy, r)
         if i == 0:  # シャッフル
             d.line([(cx-18, cy-13), (cx+8, cy+13)], fill=(255,255,255), width=6)
             d.line([(cx-18, cy+13), (cx+8, cy-13)], fill=(255,255,255), width=6)
@@ -119,7 +136,7 @@ for fname, name, accent, top, bottom, secondary in THEMES:
     # 音量（コンパクト）
     vy = 712
     for x0, x1, label in [(pad, pad+170, "−"), (pad+300, pad+470, "＋")]:
-        d.rounded_rectangle([x0, vy-20, x1, vy+20], 20, fill=(255,255,255,38))
+        glass_pill(d, [x0, vy-20, x1, vy+20], 20)
         d.text(((x0+x1)/2, vy), label, font=font(32), fill=(255,255,255), anchor="mm")
     d.text((pad+235, vy), "音量 50%", font=font(24), fill=(255,255,255,215), anchor="mm")
 

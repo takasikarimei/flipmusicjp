@@ -78,7 +78,8 @@ public class MainActivity extends Activity {
     private TextView sourceLabel, title, artist, elapsed, total, volLabel, status, clock;
     private WaveProgressView progress;
     private TransportButton shuffleBtn, prevBtn, playBtn, nextBtn, plusBtn;
-    private Button volDownBtn, volUpBtn, actionBtn, gearBtn;
+    private GlassButton volDownBtn, volUpBtn, gearBtn;
+    private Button actionBtn;
     private LinearLayout statusBox;
     private boolean coverMode = false;
     private boolean compactMode = false; // Flip4以前（小さいカバー画面）モード
@@ -87,6 +88,8 @@ public class MainActivity extends Activity {
     private int insetL = 0, insetT = 0, insetR = 0, insetB = 0;
     private int lastW = 0, lastH = 0;
     private Bitmap currentArt = null;
+    private final GlassBackdrop glassBackdrop = new GlassBackdrop();
+    private Bitmap glassArtSource = null; // ぼかしキャッシュの元ジャケット
 
     // 設定シート
     private FrameLayout sheet;
@@ -235,13 +238,9 @@ public class MainActivity extends Activity {
         topRow.addView(clock, new LinearLayout.LayoutParams(
                 LinearLayout.LayoutParams.WRAP_CONTENT,
                 LinearLayout.LayoutParams.WRAP_CONTENT));
-        gearBtn = new Button(this);
+        gearBtn = new GlassButton(this);
         gearBtn.setText("設定");
         gearBtn.setTextSize(13);
-        gearBtn.setAllCaps(false);
-        gearBtn.setMinWidth(0); gearBtn.setMinimumWidth(0);
-        gearBtn.setMinHeight(0); gearBtn.setMinimumHeight(0);
-        gearBtn.setPadding(0, 0, 0, 0);
         gearBtn.setContentDescription("設定");
         gearBtn.setOnClickListener(v -> toggleSheet());
         topRow.addView(gearBtn, new LinearLayout.LayoutParams(dp(72), dp(34)));
@@ -422,14 +421,10 @@ public class MainActivity extends Activity {
         updateClock();
     }
 
-    private Button pillButton(String label, View.OnClickListener l) {
-        Button btn = new Button(this);
+    private GlassButton pillButton(String label, View.OnClickListener l) {
+        GlassButton btn = new GlassButton(this);
         btn.setText(label);
         btn.setTextSize(20);
-        btn.setAllCaps(false);
-        btn.setMinHeight(0); btn.setMinimumHeight(0);
-        btn.setMinWidth(0); btn.setMinimumWidth(0);
-        btn.setPadding(0, 0, 0, 0);
         btn.setTextColor(Color.WHITE);
         btn.setOnClickListener(l);
         return btn;
@@ -679,13 +674,15 @@ public class MainActivity extends Activity {
         progress.setStyle(Prefs.progressStyle(this) == 1
                 ? WaveProgressView.STYLE_SIMPLE : WaveProgressView.STYLE_WAVE);
 
-        // ボタン
+        // ボタン（標準／ガラス）
         int shape = Prefs.btnShape(this);
-        shuffleBtn.setStyle(accent, shape, false);
-        prevBtn.setStyle(accent, shape, false);
-        playBtn.setStyle(accent, shape, true);
-        nextBtn.setStyle(accent, shape, false);
-        plusBtn.setStyle(accent, shape, false);
+        boolean glass = Prefs.btnStyle(this) == 1;
+        updateGlassBackdrop(theme);
+        shuffleBtn.setStyle(accent, shape, false, glass, glassBackdrop);
+        prevBtn.setStyle(accent, shape, false, glass, glassBackdrop);
+        playBtn.setStyle(accent, shape, true, glass, glassBackdrop);
+        nextBtn.setStyle(accent, shape, false, glass, glassBackdrop);
+        plusBtn.setStyle(accent, shape, false, glass, glassBackdrop);
         float[] btnH = {62f, 78f, 94f};
         int th = dp(btnH[Math.max(0, Math.min(2, Prefs.btnSize(this)))]);
         LinearLayout.LayoutParams tLp = (LinearLayout.LayoutParams) transportRow.getLayoutParams();
@@ -695,11 +692,11 @@ public class MainActivity extends Activity {
         tLp.setMargins(0, dp(4), 0, 0);
         transportRow.setLayoutParams(tLp);
 
-        int pillRadius = shape == 0 ? dp(999) : dp(14);
-        volDownBtn.setBackground(Appearance.rounded(0x26FFFFFF, pillRadius));
-        volUpBtn.setBackground(Appearance.rounded(0x26FFFFFF, pillRadius));
+        float pillRadius = shape == 0 ? -1 : dp(14);
+        volDownBtn.setGlassStyle(glass, glassBackdrop, pillRadius);
+        volUpBtn.setGlassStyle(glass, glassBackdrop, pillRadius);
         gearBtn.setTextColor(0xE6FFFFFF);
-        gearBtn.setBackground(Appearance.rounded(0x26FFFFFF, dp(999)));
+        gearBtn.setGlassStyle(glass, glassBackdrop, -1);
         actionBtn.setTextColor(Appearance.onColor(accent));
         actionBtn.setBackground(Appearance.rounded(accent, dp(999)));
 
@@ -744,6 +741,34 @@ public class MainActivity extends Activity {
         }
     }
 
+
+    /**
+     * ガラスボタンの屈折素材を更新する。
+     * ぼかしジャケットは曲が変わったときだけ作り直す（毎描画では作らない）。
+     */
+    private void updateGlassBackdrop(Appearance.Theme theme) {
+        glassBackdrop.gradTop = theme.bgTop;
+        glassBackdrop.gradBottom = theme.bgBottom;
+        if (currentArt == null) {
+            glassBackdrop.blurredArt = null;
+            glassArtSource = null;
+            return;
+        }
+        if (glassArtSource == currentArt && glassBackdrop.blurredArt != null) return;
+        try {
+            // 極小に縮小→拡大で滑らかなぼかしにする
+            int sw = 24;
+            int sh = Math.max(1, Math.round(24f * currentArt.getHeight()
+                    / currentArt.getWidth()));
+            Bitmap tiny = Bitmap.createScaledBitmap(currentArt, sw, sh, true);
+            glassBackdrop.blurredArt = Bitmap.createScaledBitmap(
+                    tiny, 120, Math.max(1, Math.round(120f * sh / sw)), true);
+            glassArtSource = currentArt;
+        } catch (Exception e) {
+            glassBackdrop.blurredArt = null;
+            glassArtSource = null;
+        }
+    }
 
     /** 下部ほど濃いスクリム（全面ジャケット時の文字可読性用）。 */
     private GradientDrawable scrim() {
@@ -1072,6 +1097,12 @@ public class MainActivity extends Activity {
                 });
 
         // ボタン
+        sheetContent.addView(sectionLabel("ボタンスタイル"));
+        addChips(sheetContent, new String[]{"標準", "ガラス"}, Prefs.btnStyle(this), idx -> {
+            Prefs.setBtnStyle(this, idx);
+            applyAppearance();
+            rebuildSettingsKeepingScroll();
+        });
         sheetContent.addView(sectionLabel("ボタンの形"));
         addChips(sheetContent, new String[]{"丸", "角丸四角"}, Prefs.btnShape(this), idx -> {
             Prefs.setBtnShape(this, idx);
@@ -1301,7 +1332,7 @@ public class MainActivity extends Activity {
         title.setText("再生中の曲なし");
         artist.setText("");
         currentArt = null;
-        if (Prefs.bgStyle(this) >= 2) applyAppearance();
+        if (Prefs.bgStyle(this) >= 2 || Prefs.btnStyle(this) == 1) applyAppearance();
         durationMs = 0;
         progress.setFraction(0f);
         elapsed.setText("0:00"); total.setText("0:00");
@@ -1429,7 +1460,7 @@ public class MainActivity extends Activity {
             } catch (Exception ignored) {}
         }
         currentArt = bmp;
-        if (Prefs.bgStyle(this) >= 2) applyAppearance();
+        if (Prefs.bgStyle(this) >= 2 || Prefs.btnStyle(this) == 1) applyAppearance();
         updateProgress();
         MusicWidgetProvider.updateAll(this);
     }
