@@ -6,10 +6,10 @@ import android.graphics.Bitmap;
 import android.graphics.Canvas;
 import android.graphics.Color;
 import android.graphics.LinearGradient;
+import android.graphics.Matrix;
 import android.graphics.Paint;
 import android.graphics.Path;
 import android.graphics.RadialGradient;
-import android.graphics.Rect;
 import android.graphics.RectF;
 import android.graphics.Shader;
 import android.util.TypedValue;
@@ -50,7 +50,7 @@ final class Glass {
 
     private static final Paint p = new Paint(Paint.ANTI_ALIAS_FLAG);
     private static final Path clip = new Path();
-    private static final Rect srcRect = new Rect();
+    private static final Matrix artMatrix = new Matrix();
     private static final int[] loc = new int[2];
 
     static Path shapePath(RectF b, float radius) {
@@ -334,23 +334,27 @@ final class Glass {
         Bitmap art = bd.blurredArt;
         float cover = Math.max((float) winW / art.getWidth(),
                 (float) winH / art.getHeight());
-        float srcW = b.width() / (cover * lens);
-        float srcH = b.height() / (cover * lens);
         float shiftX = (btnCx - winW / 2f) * shiftFactor / cover;
         float shiftY = (btnCy - winH / 2f) * shiftFactor / cover;
         float scx = btnCx / cover + shiftX
                 - (winW / cover - art.getWidth()) / 2f;
         float scy = btnCy / cover + shiftY
                 - (winH / cover - art.getHeight()) / 2f;
-        srcRect.set(Math.round(scx - srcW / 2f), Math.round(scy - srcH / 2f),
-                Math.round(scx + srcW / 2f), Math.round(scy + srcH / 2f));
-        if (srcRect.width() <= 0 || srcRect.height() <= 0) return false;
+        // 整数Rectの切り取りだとサンプリング位置が1px単位で跳び、
+        // 素材解像度が上がるほど粗さ・ちらつきになる。
+        // Matrixでサブピクセル位置のまま描く（呼び出し側でクリップ済み）。
+        float scale = cover * lens;
+        artMatrix.setScale(scale, scale);
+        artMatrix.postTranslate(b.centerX() - scx * scale,
+                b.centerY() - scy * scale);
         p.setShader(null);
         p.setStyle(Paint.Style.FILL);
         p.setColor(Color.WHITE);
         p.setFilterBitmap(true);
-        canvas.drawBitmap(art, srcRect, b, p);
+        p.setDither(true);
+        canvas.drawBitmap(art, artMatrix, p);
         p.setFilterBitmap(false);
+        p.setDither(false);
         return true;
     }
 

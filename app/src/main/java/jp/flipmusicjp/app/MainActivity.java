@@ -1198,15 +1198,84 @@ public class MainActivity extends Activity {
         }
     }
 
-    /** 安価なぼかし: 極小に縮小して引き伸ばす（フィルタ補間でぼける）。 */
+    /** ぼかし背景用: 縮小して引き伸ばす（フィルタ補間でぼける）。 */
     private Bitmap blurred(Bitmap src) {
         try {
-            int w = 56;
-            int h = Math.max(1, Math.round(56f * src.getHeight() / src.getWidth()));
+            int w = 128;
+            int h = Math.max(1, Math.round(128f * src.getHeight() / src.getWidth()));
             return Bitmap.createScaledBitmap(src, w, h, true);
         } catch (Exception e) {
             return src;
         }
+    }
+
+    /**
+     * ガラス屈折素材を高解像度のまま軽くぼかす。
+     * 従来は64pxへ縮小して320pxへ引き伸ばしていたため、実効解像度が
+     * 画面全体で64pxしかなく、ボタン内が粗くぼやけて見えた。
+     * ここではジャケットの実解像度（上限1080px）を保ち、ボックスぼかし
+     * 2回でガウス近似する。曲が変わったときだけ実行する。
+     */
+    private Bitmap glassArt(Bitmap src) {
+        int maxW = 1080;
+        Bitmap base = src;
+        if (src.getWidth() > maxW) {
+            int h = Math.max(1, Math.round((float) maxW * src.getHeight()
+                    / src.getWidth()));
+            base = Bitmap.createScaledBitmap(src, maxW, h, true);
+        }
+        int w = base.getWidth(), h = base.getHeight();
+        int[] px = new int[w * h];
+        base.getPixels(px, 0, w, 0, 0, w, h);
+        int radius = Math.max(2, Math.round(w / 160f));
+        boxBlur(px, w, h, radius);
+        boxBlur(px, w, h, radius);
+        Bitmap out = Bitmap.createBitmap(w, h, Bitmap.Config.ARGB_8888);
+        out.setPixels(px, 0, w, 0, 0, w, h);
+        return out;
+    }
+
+    /** スライディングウィンドウ式ボックスぼかし（横→縦、RGBのみ）。 */
+    private static void boxBlur(int[] px, int w, int h, int r) {
+        int[] tmp = new int[px.length];
+        int div = r * 2 + 1;
+        for (int y = 0; y < h; y++) {
+            int row = y * w;
+            int sr = 0, sg = 0, sb = 0;
+            for (int i = -r; i <= r; i++) {
+                int c = px[row + clamp(i, 0, w - 1)];
+                sr += Color.red(c); sg += Color.green(c); sb += Color.blue(c);
+            }
+            for (int x = 0; x < w; x++) {
+                tmp[row + x] = (px[row + x] & 0xFF000000)
+                        | ((sr / div) << 16) | ((sg / div) << 8) | (sb / div);
+                int co = px[row + clamp(x - r, 0, w - 1)];
+                int ci = px[row + clamp(x + r + 1, 0, w - 1)];
+                sr += Color.red(ci) - Color.red(co);
+                sg += Color.green(ci) - Color.green(co);
+                sb += Color.blue(ci) - Color.blue(co);
+            }
+        }
+        for (int x = 0; x < w; x++) {
+            int sr = 0, sg = 0, sb = 0;
+            for (int i = -r; i <= r; i++) {
+                int c = tmp[clamp(i, 0, h - 1) * w + x];
+                sr += Color.red(c); sg += Color.green(c); sb += Color.blue(c);
+            }
+            for (int y = 0; y < h; y++) {
+                px[y * w + x] = (tmp[y * w + x] & 0xFF000000)
+                        | ((sr / div) << 16) | ((sg / div) << 8) | (sb / div);
+                int co = tmp[clamp(y - r, 0, h - 1) * w + x];
+                int ci = tmp[clamp(y + r + 1, 0, h - 1) * w + x];
+                sr += Color.red(ci) - Color.red(co);
+                sg += Color.green(ci) - Color.green(co);
+                sb += Color.blue(ci) - Color.blue(co);
+            }
+        }
+    }
+
+    private static int clamp(int v, int lo, int hi) {
+        return v < lo ? lo : (v > hi ? hi : v);
     }
 
 
@@ -1225,15 +1294,14 @@ public class MainActivity extends Activity {
         }
         if (glassArtSource == currentArt && glassBackdrop.blurredArt != null) return;
         try {
-            // 縮小→拡大で滑らかなぼかしにする。リキッドの屈折サンプリング
-            // 解像度を上げるため、従来（24→120）より一段細かく保持する。
+            // 実解像度（上限1080px）のまま軽くぼかす。縮小→拡大だと
+            // 実効解像度が落ちてボタン内が粗く見えるため使わない。
             // 曲が変わったときだけ作り直すキャッシュなので毎描画のコストは増えない
             int sw = 64;
             int sh = Math.max(1, Math.round(64f * currentArt.getHeight()
                     / currentArt.getWidth()));
             Bitmap tiny = Bitmap.createScaledBitmap(currentArt, sw, sh, true);
-            glassBackdrop.blurredArt = Bitmap.createScaledBitmap(
-                    tiny, 320, Math.max(1, Math.round(320f * sh / sw)), true);
+            glassBackdrop.blurredArt = glassArt(currentArt);
             // リキッドのティント反転用に平均輝度を1回だけ測る
             double lumSum = 0;
             int lumCount = 0;
