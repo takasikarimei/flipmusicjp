@@ -1189,6 +1189,8 @@ final class IslandView extends View {
         void onInteract();
         /** 展開時のシークバーで再生位置を変更した。 */
         void onSeek(long positionMs);
+        /** 出力先ボタン（右下）。既定は何もしない。 */
+        default void onOutput() {}
     }
 
     // 本家の比率に寄せた寸法（dp、uiScale適用前）
@@ -1197,9 +1199,9 @@ final class IslandView extends View {
     private static final float SMALL_W_PLAIN = 176f;
     private static final float SMALL_H = 37f;
     private static final float BIG_W = 352f;
-    private static final float BIG_H = 108f;
+    private static final float BIG_H = 188f; // v5.2.34: 本家展開カード比率
     private static final float RADIUS_SMALL = 18.5f;
-    private static final float RADIUS_BIG = 34f;
+    private static final float RADIUS_BIG = 36f;
 
     private final Paint paint = new Paint(Paint.ANTI_ALIAS_FLAG);
     private Listener listener;
@@ -1585,13 +1587,13 @@ final class IslandView extends View {
 
     /** シークバーの中心Y（ピル内座標、展開時のみ意味を持つ）。 */
     private float seekBarY(float h, float dp) {
-        return h - 46f * dp;
+        return h - 76f * dp;
     }
 
     /** シークバーの左右端（ピル内座標dp換算は呼び出し側）。 */
     private float seekFracAt(float ex, float pillW, float dp) {
-        float x0 = 54f * dp;
-        float x1 = pillW - 54f * dp;
+        float x0 = 64f * dp;
+        float x1 = pillW - 64f * dp;
         if (x1 <= x0) return 0f;
         return clamp01((ex - x0) / (x1 - x0));
     }
@@ -1701,13 +1703,17 @@ final class IslandView extends View {
                         else listener.onPrev();
                     }
                     if (!isExpanded()) showEvent("");
-                } else if (isExpanded() && ey > pill.height() - 40f * dp
-                        && Math.abs(ex - w / 2f) < 84f * dp) {
-                    // 下段中央の操作ゾーン（各56dp）
-                    float zoneX = ex - (w / 2f - 84f * dp);
+                } else if (isExpanded() && ey > pill.height() - 68f * dp
+                        && ex > w - 72f * dp) {
+                    // 右下の出力先ボタン
+                    if (listener != null) listener.onOutput();
+                } else if (isExpanded() && ey > pill.height() - 68f * dp
+                        && Math.abs(ex - w / 2f) < 108f * dp) {
+                    // 下段中央の操作ゾーン（各72dp）
+                    float zoneX = ex - (w / 2f - 108f * dp);
                     if (listener != null) {
-                        if (zoneX < 56f * dp) listener.onPrev();
-                        else if (zoneX < 112f * dp) listener.onPlayPause();
+                        if (zoneX < 72f * dp) listener.onPrev();
+                        else if (zoneX < 144f * dp) listener.onPlayPause();
                         else listener.onNext();
                     }
                 } else if (e.getEventTime() - lastTapMs < 340) {
@@ -1806,12 +1812,12 @@ final class IslandView extends View {
         // スワイプ曲送り時はコンテンツ全体が方向へ流れて戻る
         if (slideX != 0f) canvas.translate(slideX, 0f);
         // ジャケットと波形は小型→展開で位置・大きさが連続的に移る
-        float thumb = (26f + 16f * m) * dp * thumbPop;
-        float thumbX = (6f + 8f * m) * dp;
-        float topCy = (SMALL_H / 2f + (30f - SMALL_H / 2f) * m) * dp;
+        float thumb = (26f + 38f * m) * dp * thumbPop;
+        float thumbX = (6f + 12f * m) * dp;
+        float topCy = (SMALL_H / 2f + (50f - SMALL_H / 2f) * m) * dp;
         RectF thumbRect = new RectF(thumbX, topCy - thumb / 2f,
                 thumbX + thumb, topCy + thumb / 2f);
-        float thumbRadius = (7f + 3f * m) * dp;
+        float thumbRadius = (7f + 5f * m) * dp;
         if (art != null && !art.isRecycled()) {
             canvas.save();
             Path clip = new Path();
@@ -1831,8 +1837,8 @@ final class IslandView extends View {
 
         // 右の波形（小型・展開とも右端）
         float waveW = 30f * dp;
-        drawMiniWave(canvas, w - waveW - (12f + 2f * m) * dp, topCy,
-                waveW, dp, 1f);
+        drawMiniWave(canvas, w - waveW - (12f + 8f * m) * dp,
+                topCy - 12f * m * dp, waveW, dp, 1f);
 
         // 展開コンテンツは少し遅れてフェード＋スライドインする
         float ea = stage(m, 0.3f, 0.75f);
@@ -1841,7 +1847,7 @@ final class IslandView extends View {
                 Math.round(255f * ea));
         canvas.translate(0f, (1f - ea) * 7f * dp);
 
-        float textX = thumbX + thumb + 10f * dp;
+        float textX = thumbX + thumb + 12f * dp;
         float blankL = w / 2f - cameraBlankDp * dp / 2f;
         float textRight = cameraPill
                 ? blankL - 6f * dp
@@ -1853,38 +1859,39 @@ final class IslandView extends View {
             String sub = !eventText.isEmpty() ? title : artist;
             paint.setColor(Color.WHITE);
             paint.setFakeBoldText(true);
-            paint.setTextSize(15f * dp);
+            paint.setTextSize(19f * dp);
             canvas.drawText(ellipsize(head, paint, textMaxW),
-                    textX, topCy - 2f * dp, paint);
+                    textX, topCy - 6f * dp, paint);
             paint.setFakeBoldText(false);
-            paint.setColor(0x99FFFFFF);
-            paint.setTextSize(13f * dp);
+            paint.setColor(0xFF9A9AA0);
+            paint.setTextSize(15f * dp);
             canvas.drawText(ellipsize(sub, paint, textMaxW),
-                    textX, topCy + 17f * dp, paint);
+                    textX, topCy + 18f * dp, paint);
             // シークバー（再生秒数調整）: 経過時間・バー・総時間。
             // ドラッグ／タップで位置を変更できる（つまみは掴むと拡大）。
             float sa = stage(m, 0.45f, 0.85f);
             if (sa > 0.01f) {
                 float seekY = seekBarY(h, dp)
                         + (1f - sa) * 5f * dp;
-                float x0 = 54f * dp;
-                float x1 = w - 54f * dp;
+                float x0 = 64f * dp;
+                float x1 = w - 64f * dp;
                 long pos = currentPosMs();
                 float frac = durationMs > 0
                         ? clamp01((float) pos / (float) durationMs) : 0f;
-                paint.setTextSize(11f * dp);
-                paint.setColor(Appearance.withAlpha(Color.WHITE,
-                        Math.round(0xB3 * sa)));
+                paint.setTextSize(13f * dp);
+                paint.setColor(Appearance.withAlpha(0xFFB8B8BE,
+                        Math.round(255f * sa)));
                 paint.setTextAlign(Paint.Align.RIGHT);
-                canvas.drawText(fmtTime(pos), x0 - 8f * dp,
-                        seekY + 4f * dp, paint);
+                canvas.drawText(fmtTime(pos), x0 - 10f * dp,
+                        seekY + 4.5f * dp, paint);
                 paint.setTextAlign(Paint.Align.LEFT);
                 canvas.drawText(durationMs > 0
-                                ? fmtTime(durationMs) : "--:--",
-                        x1 + 8f * dp, seekY + 4f * dp, paint);
-                float trackH = (scrubbing ? 6f : 4f) * dp;
-                paint.setColor(Appearance.withAlpha(Color.WHITE,
-                        Math.round(0x40 * sa)));
+                                ? "-" + fmtTime(Math.max(0L,
+                                        durationMs - pos)) : "--:--",
+                        x1 + 10f * dp, seekY + 4.5f * dp, paint);
+                float trackH = (scrubbing ? 9f : 7f) * dp;
+                paint.setColor(Appearance.withAlpha(0xFF3A3A3E,
+                        Math.round(255f * sa)));
                 canvas.drawRoundRect(new RectF(x0, seekY - trackH / 2f,
                         x1, seekY + trackH / 2f),
                         trackH / 2f, trackH / 2f, paint);
@@ -1897,21 +1904,24 @@ final class IslandView extends View {
                             seekY + trackH / 2f),
                             trackH / 2f, trackH / 2f, paint);
                 }
-                float thumbR = 6f * dp * seekPop;
-                canvas.drawCircle(x0 + (x1 - x0) * frac, seekY,
-                        thumbR, paint);
+                if (scrubbing) { // つまみは掴んだときだけ
+                    float thumbR = 7f * dp * seekPop;
+                    canvas.drawCircle(x0 + (x1 - x0) * frac, seekY,
+                            thumbR, paint);
+                }
             }
             // 下段中央: 円盤なしの前曲／再生・一時停止／次曲
             float ca = stage(m, 0.5f, 0.9f);
             if (ca > 0.01f) {
-                float btnCy = h - 22f * dp + (1f - ca) * 5f * dp;
+                float btnCy = h - 36f * dp + (1f - ca) * 5f * dp;
                 float grow = 0.82f + 0.18f * ca;
-                drawTransport(canvas, w / 2f - 56f * dp, btnCy,
-                        9f * dp * grow, -1, ca);
+                drawTransport(canvas, w / 2f - 72f * dp, btnCy,
+                        13f * dp * grow, -1, ca);
                 drawTransport(canvas, w / 2f, btnCy,
-                        12f * dp * grow * playPop, 0, ca);
-                drawTransport(canvas, w / 2f + 56f * dp, btnCy,
-                        9f * dp * grow, 1, ca);
+                        16f * dp * grow * playPop, 0, ca);
+                drawTransport(canvas, w / 2f + 72f * dp, btnCy,
+                        13f * dp * grow, 1, ca);
+                drawOutputIcon(canvas, w - 36f * dp, btnCy, dp, ca);
             }
         paint.setLetterSpacing(0f);
         canvas.restoreToCount(layer);
@@ -1940,18 +1950,38 @@ final class IslandView extends View {
             }
             return;
         }
-        float dir = kind; // -1: 左向き 1: 右向き
-        icon.moveTo(cx - dir * s * 0.95f, cy - s);
-        icon.lineTo(cx + dir * s * 0.35f, cy);
-        icon.lineTo(cx - dir * s * 0.95f, cy + s);
-        icon.close();
-        canvas.drawPath(icon, paint);
-        float barX = cx + dir * s * 0.55f;
-        float bw = s * 0.34f;
-        canvas.drawRoundRect(new RectF(
-                Math.min(barX, barX + dir * bw), cy - s,
-                Math.max(barX, barX + dir * bw), cy + s),
-                bw / 2f, bw / 2f, paint);
+        float dir = kind; // 本家風の二重三角（バーなし）
+        for (int i = 0; i < 2; i++) {
+            float ox = cx + dir * (i == 0 ? -s * 0.55f : s * 0.45f);
+            icon.reset();
+            icon.moveTo(ox - dir * s * 0.55f, cy - s);
+            icon.lineTo(ox + dir * s * 0.55f, cy);
+            icon.lineTo(ox - dir * s * 0.55f, cy + s);
+            icon.close();
+            canvas.drawPath(icon, paint);
+        }
+    }
+
+    /** 出力先アイコン（同心円弧＋三角、オリジナル描画）。 */
+    private void drawOutputIcon(Canvas canvas, float cx, float cy,
+                                float dp, float alpha) {
+        paint.setStyle(Paint.Style.STROKE);
+        paint.setStrokeWidth(2.2f * dp);
+        paint.setStrokeCap(Paint.Cap.ROUND);
+        paint.setColor(Appearance.withAlpha(0xFF8E8E96,
+                Math.round(255f * alpha)));
+        for (float r : new float[]{7f, 11.5f, 16f}) {
+            RectF arc = new RectF(cx - r * dp, cy - r * dp,
+                    cx + r * dp, cy + r * dp);
+            canvas.drawArc(arc, 200f, 140f, false, paint);
+        }
+        paint.setStyle(Paint.Style.FILL);
+        Path tri = new Path();
+        tri.moveTo(cx, cy - 4f * dp);
+        tri.lineTo(cx + 8f * dp, cy + 9f * dp);
+        tri.lineTo(cx - 8f * dp, cy + 9f * dp);
+        tri.close();
+        canvas.drawPath(tri, paint);
     }
 
     private void drawMiniWave(Canvas canvas, float x, float cy,

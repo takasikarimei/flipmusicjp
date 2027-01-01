@@ -176,6 +176,16 @@ final class IslandController {
                 MediaSessions.seekTo(context, positionMs);
             }
 
+            @Override public void onOutput() {
+                if (Build.VERSION.SDK_INT < 30) return;
+                try {
+                    Intent i = new Intent(
+                            "android.settings.panel.action.MEDIA_OUTPUT");
+                    i.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK);
+                    context.startActivity(i);
+                } catch (Exception ignored) {}
+            }
+
             @Override public void onOpenApp() {
                 Intent i = new Intent(context, MainActivity.class);
                 i.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK
