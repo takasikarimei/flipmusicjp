@@ -1190,7 +1190,7 @@ final class IslandView extends View {
         /** 展開時のシークバーで再生位置を変更した。 */
         void onSeek(long positionMs);
         /** 出力先ボタン（右下）。既定は何もしない。 */
-        default void onOutput() {}
+        default boolean onOutput() { return false; }
     }
 
     // 本家の比率に寄せた寸法（dp、uiScale適用前）
@@ -1232,7 +1232,7 @@ final class IslandView extends View {
     // 固定フレームのままだと透明な帯までタッチを吸ってしまうため。
     // オーバーレイ側がリサイズと同時に窓x座標を補正し、
     // ピル中心を動かさない（v5.2.30）。
-    private boolean frameExpanded = true; // v5.2.33: 常時展開寸法で固定（窓リサイズ廃止）
+    private boolean frameExpanded = false; // v5.2.35: 通常時はピル寸法（当たり判定を小さく）
     private float morphW = 0f, morphH = 0f;
     private final Object morphWKey = new Object();
     private final Object morphHKey = new Object();
@@ -1317,26 +1317,34 @@ final class IslandView extends View {
     int frameWidthPx() { return frameWidthPx(frameExpanded); }
 
     int frameWidthPx(boolean expanded) {
-        // v5.2.33: 展開・収束で窓をリサイズしない（瞬間移動の根治）。
-        // 常に展開寸法を返す。
+        // 中心計算は画面幅基準で統一（v5.2.31の教訓）。通常時は
+        // ピル寸法にして当たり判定を小さくし、展開中だけカード寸法。
         android.util.DisplayMetrics dm =
                 getResources().getDisplayMetrics();
         float dp = dm.density * uiScale;
-        float w = Math.min(dm.widthPixels,
-                Math.min(BIG_W, dm.widthPixels / dp * 0.92f) * dp);
+        float w = expanded
+                ? Math.min(dm.widthPixels,
+                        Math.min(BIG_W, dm.widthPixels / dp * 0.92f) * dp)
+                : Math.min(dm.widthPixels,
+                        (cameraPill ? SMALL_W_CAMERA : SMALL_W_PLAIN) * dp);
         return Math.round(w);
     }
 
     int frameHeightPx(boolean expanded) {
         float dp = getResources().getDisplayMetrics().density * uiScale;
-        return Math.round(BIG_H * dp); // 常時展開寸法
+        return Math.round((expanded ? BIG_H : SMALL_H) * dp);
     }
 
     boolean isFrameExpanded() { return frameExpanded; }
 
     private void setFrameExpanded(boolean v) {
-        // v5.2.33: フレームは常時展開寸法。リサイズも通知もしない。
-        frameExpanded = true;
+        // リサイズは展開開始・収束完了の瞬間だけ。モーフ中はしない。
+        // オーバーレイ側は通知を受けて窓サイズ＋x座標を同一
+        // トランザクションで一括更新し、ピル中心を動かさない。
+        if (frameExpanded == v) return;
+        frameExpanded = v;
+        requestLayout();
+        if (frameListener != null) frameListener.run();
     }
 
     /** インカメ位置プリセット用: 通常時ピルを小さくする（メイン画面のみ）。 */
@@ -1523,8 +1531,8 @@ final class IslandView extends View {
     }
 
     private void animateMorph(float target) {
-        // フレーム（測り寸法）は常に展開サイズで固定し、モーフ中も
-        // 前後でも一切リサイズしない。進行度は1本のバネだけで、
+        // フレームは展開開始時にカード寸法へ、収束完了時にピル寸法へ
+        // 切り替えるだけ（モーフ中はリサイズしない）。進行度は1本のバネだけで、
         // 幅も高さも同じ進行度から導く（幅先行の曲線を使うと
         // 閉じるとき横だけ先に縮んで横移動に見えるため廃止）。
         // 中心は常にピル中心＝カメラ位置に固定され、まっすぐ伸縮する。
@@ -1563,8 +1571,9 @@ final class IslandView extends View {
                 Math.min(BIG_W, maxW / dp * 0.92f) * dp);
         smallWpx = smallW; bigWpx = bigW;
         smallHpx = SMALL_H * dp; bigHpx = BIG_H * dp;
-        // 常時展開寸法で測る（ピルは中央でモーフのみ）
-        setMeasuredDimension(Math.round(bigW), Math.round(bigHpx));
+        // 通常時はピル寸法、展開中はカード寸法で測る
+        setMeasuredDimension(frameWidthPx(frameExpanded),
+                frameHeightPx(frameExpanded));
     }
 
     /** 現在のピル矩形（モーフィング中はビューより小さい）。 */
@@ -1703,10 +1712,14 @@ final class IslandView extends View {
                         else listener.onPrev();
                     }
                     if (!isExpanded()) showEvent("");
-                } else if (isExpanded() && ey > pill.height() - 68f * dp
+                } else if (isExpanded() && outputAvailable()
+                        && ey > pill.height() - 68f * dp
                         && ex > w - 72f * dp) {
-                    // 右下の出力先ボタン
-                    if (listener != null) listener.onOutput();
+                    // 右下の出力先ボタン（開けなければ以後表示しない）
+                    if (listener == null || !listener.onOutput()) {
+                        outputFailed = true;
+                        invalidate();
+                    }
                 } else if (isExpanded() && ey > pill.height() - 68f * dp
                         && Math.abs(ex - w / 2f) < 108f * dp) {
                     // 下段中央の操作ゾーン（各72dp）
@@ -1921,7 +1934,8 @@ final class IslandView extends View {
                         16f * dp * grow * playPop, 0, ca);
                 drawTransport(canvas, w / 2f + 72f * dp, btnCy,
                         13f * dp * grow, 1, ca);
-                drawOutputIcon(canvas, w - 36f * dp, btnCy, dp, ca);
+                if (outputAvailable())
+                    drawOutputIcon(canvas, w - 36f * dp, btnCy, dp, ca);
             }
         paint.setLetterSpacing(0f);
         canvas.restoreToCount(layer);
@@ -1960,6 +1974,47 @@ final class IslandView extends View {
             icon.close();
             canvas.drawPath(icon, paint);
         }
+    }
+
+    private boolean outputAvail = false;
+    private long outputCheckMs = 0L;
+    private boolean outputFailed = false;
+
+    /** 出力先切替が実際に使えるか。切替画面を開ける端末で、
+     *  本体内蔵以外の出力先（Bluetooth・有線等）があるときだけ true。
+     *  使えないならボタン自体を表示しない（v5.2.35）。 */
+    private boolean outputAvailable() {
+        if (outputFailed
+                || android.os.Build.VERSION.SDK_INT < 30) return false;
+        long now = android.os.SystemClock.uptimeMillis();
+        if (now - outputCheckMs < 2000L) return outputAvail;
+        outputCheckMs = now;
+        outputAvail = false;
+        try {
+            android.content.Intent i = new android.content.Intent(
+                    "android.settings.panel.action.MEDIA_OUTPUT");
+            if (getContext().getPackageManager()
+                    .resolveActivity(i, 0) == null) return false;
+            android.media.AudioManager am =
+                    (android.media.AudioManager) getContext()
+                            .getSystemService(Context.AUDIO_SERVICE);
+            if (am == null) return false;
+            for (android.media.AudioDeviceInfo d : am.getDevices(
+                    android.media.AudioManager.GET_DEVICES_OUTPUTS)) {
+                int t = d.getType();
+                if (t != android.media.AudioDeviceInfo.TYPE_BUILTIN_SPEAKER
+                        && t != android.media.AudioDeviceInfo
+                                .TYPE_BUILTIN_EARPIECE
+                        && t != android.media.AudioDeviceInfo
+                                .TYPE_TELEPHONY
+                        && t != android.media.AudioDeviceInfo
+                                .TYPE_REMOTE_SUBMIX) {
+                    outputAvail = true;
+                    break;
+                }
+            }
+        } catch (Exception ignored) {}
+        return outputAvail;
     }
 
     /** 出力先アイコン（同心円弧＋三角、オリジナル描画）。 */

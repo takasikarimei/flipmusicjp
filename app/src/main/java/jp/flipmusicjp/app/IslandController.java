@@ -151,6 +151,8 @@ final class IslandController {
         Displays.ensureStarted(context);
         wm = (WindowManager) context.getSystemService(Context.WINDOW_SERVICE);
         island = new IslandView(context);
+        // フレーム寸法が変わる瞬間に窓サイズ＋xを一括更新（中心不変）
+        island.setFrameListener(this::applyIslandLayout);
         island.setListener(new IslandView.Listener() {
             @Override public void onPrev() {
                 lastManualSkipMs = SystemClock.uptimeMillis();
@@ -176,14 +178,15 @@ final class IslandController {
                 MediaSessions.seekTo(context, positionMs);
             }
 
-            @Override public void onOutput() {
-                if (Build.VERSION.SDK_INT < 30) return;
+            @Override public boolean onOutput() {
+                if (Build.VERSION.SDK_INT < 30) return false;
                 try {
                     Intent i = new Intent(
                             "android.settings.panel.action.MEDIA_OUTPUT");
                     i.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK);
                     context.startActivity(i);
-                } catch (Exception ignored) {}
+                    return true;
+                } catch (Exception e) { return false; }
             }
 
             @Override public void onOpenApp() {
@@ -220,7 +223,7 @@ final class IslandController {
         // 左上基準で置き、中心xから窓xを自前計算する。フレーム
         // リサイズと同時にxを補正しないと中心がずれて横に動く。
         islandLp.gravity = Gravity.TOP | Gravity.LEFT;
-        // v5.2.33: 窓サイズ・位置は表示中一切変更しない（瞬間移動根治）
+        // 窓リサイズは展開開始・収束完了時だけ、サイズ＋x一括更新
         // フレーム変更時のウィンドウアニメーションを切る
         // （リサイズ時に中央へ戻る横スライドが出るのを防ぐ）
         islandLp.windowAnimations = 0;

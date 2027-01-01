@@ -690,12 +690,13 @@ public class MainActivity extends Activity {
             @Override public void onPlayPause() { cmd(1); }
             @Override public void onNext() { cmd(2); }
             @Override public void onOpenApp() { /* 既にアプリ内 */ }
-            @Override public void onOutput() {
-                if (Build.VERSION.SDK_INT < 30) return;
+            @Override public boolean onOutput() {
+                if (Build.VERSION.SDK_INT < 30) return false;
                 try {
                     startActivity(new Intent(
                             "android.settings.panel.action.MEDIA_OUTPUT"));
-                } catch (Exception ignored) {}
+                    return true;
+                } catch (Exception e) { return false; }
             }
             @Override public void onInteract() {
                 handler.removeCallbacks(collapseIslandRunnable);
