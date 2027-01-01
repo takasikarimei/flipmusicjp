@@ -1232,7 +1232,7 @@ final class IslandView extends View {
     // 固定フレームのままだと透明な帯までタッチを吸ってしまうため。
     // オーバーレイ側がリサイズと同時に窓x座標を補正し、
     // ピル中心を動かさない（v5.2.30）。
-    private boolean frameExpanded = false; // v5.2.35: 通常時はピル寸法（当たり判定を小さく）
+    private boolean frameExpanded = false; // タッチ窓の寸法（見た目窓は常時カード寸法）
     private float morphW = 0f, morphH = 0f;
     private final Object morphWKey = new Object();
     private final Object morphHKey = new Object();
@@ -1338,12 +1338,11 @@ final class IslandView extends View {
     boolean isFrameExpanded() { return frameExpanded; }
 
     private void setFrameExpanded(boolean v) {
-        // リサイズは展開開始・収束完了の瞬間だけ。モーフ中はしない。
-        // オーバーレイ側は通知を受けて窓サイズ＋x座標を同一
-        // トランザクションで一括更新し、ピル中心を動かさない。
+        // v5.2.36: 見た目窓はリサイズしない（瞬間移動の原因）。
+        // 通知を受けたオーバーレイ側が透明なタッチ窓だけを
+        // ピル寸法⇄カード寸法に切り替える。
         if (frameExpanded == v) return;
         frameExpanded = v;
-        requestLayout();
         if (frameListener != null) frameListener.run();
     }
 
@@ -1571,9 +1570,10 @@ final class IslandView extends View {
                 Math.min(BIG_W, maxW / dp * 0.92f) * dp);
         smallWpx = smallW; bigWpx = bigW;
         smallHpx = SMALL_H * dp; bigHpx = BIG_H * dp;
-        // 通常時はピル寸法、展開中はカード寸法で測る
-        setMeasuredDimension(frameWidthPx(frameExpanded),
-                frameHeightPx(frameExpanded));
+        // v5.2.36: 見た目は常時カード寸法で測る（窓リサイズ廃止）。
+        // frameExpandedはタッチ窓の寸法切替にだけ使う。
+        setMeasuredDimension(frameWidthPx(true),
+                frameHeightPx(true));
     }
 
     /** 現在のピル矩形（モーフィング中はビューより小さい）。 */

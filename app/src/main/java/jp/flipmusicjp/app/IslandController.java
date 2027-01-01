@@ -14,6 +14,8 @@ import android.os.Looper;
 import android.os.PowerManager;
 import android.os.SystemClock;
 import android.view.Gravity;
+import android.view.MotionEvent;
+import android.view.View;
 import android.view.WindowManager;
 
 import java.util.List;
@@ -48,6 +50,14 @@ final class IslandController {
     private WindowManager wm;
     private IslandView island;
     private WindowManager.LayoutParams islandLp;
+    // v5.2.36: 見た目窓（常時カード寸法・タッチ不可）と透明な
+    // タッチ窓（ピル寸法⇄カード寸法）を分ける。見た目窓を
+    // リサイズすると瞬間移動するため、リサイズは透明窓だけ。
+    private View touchView;
+    private WindowManager.LayoutParams touchLp;
+    private boolean touchAdded = false;
+    private int lastTouchX = Integer.MIN_VALUE;
+    private int lastTouchY = Integer.MIN_VALUE;
     private boolean islandAdded = false;
     private boolean islandShown = false;
     private int lastLpX = Integer.MIN_VALUE, lastLpY = Integer.MIN_VALUE;
@@ -202,8 +212,8 @@ final class IslandController {
                 WindowManager.LayoutParams.WRAP_CONTENT,
                 windowType,
                 WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE
-                        // ピル外（固定幅フレームの左右）のタッチは
-                        // 背後のアプリへ通す
+                        // 見た目専用。タッチは透明なタッチ窓が受ける
+                        | WindowManager.LayoutParams.FLAG_NOT_TOUCHABLE
                         | WindowManager.LayoutParams.FLAG_NOT_TOUCH_MODAL
                         | WindowManager.LayoutParams.FLAG_LAYOUT_IN_SCREEN
                         // ステータスバー／インカメ領域まで上げられるように
@@ -223,18 +233,49 @@ final class IslandController {
         // 左上基準で置き、中心xから窓xを自前計算する。フレーム
         // リサイズと同時にxを補正しないと中心がずれて横に動く。
         islandLp.gravity = Gravity.TOP | Gravity.LEFT;
-        // 窓リサイズは展開開始・収束完了時だけ、サイズ＋x一括更新
-        // フレーム変更時のウィンドウアニメーションを切る
-        // （リサイズ時に中央へ戻る横スライドが出るのを防ぐ）
         islandLp.windowAnimations = 0;
+        // 透明なタッチ窓。イベントは見た目窓の座標へずらして転送する
+        touchView = new View(context) {
+            @Override public boolean onTouchEvent(MotionEvent e) {
+                float dx = islandLp.x - touchLp.x;
+                float dy = islandLp.y - touchLp.y;
+                e.offsetLocation(dx, dy);
+                boolean r = island.onTouchEvent(e);
+                e.offsetLocation(-dx, -dy);
+                return r;
+            }
+        };
+        touchLp = new WindowManager.LayoutParams(
+                WindowManager.LayoutParams.WRAP_CONTENT,
+                WindowManager.LayoutParams.WRAP_CONTENT,
+                windowType,
+                WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE
+                        | WindowManager.LayoutParams.FLAG_NOT_TOUCH_MODAL
+                        | WindowManager.LayoutParams.FLAG_LAYOUT_IN_SCREEN
+                        | WindowManager.LayoutParams.FLAG_LAYOUT_NO_LIMITS,
+                PixelFormat.TRANSLUCENT);
+        if (Build.VERSION.SDK_INT >= 28) {
+            touchLp.layoutInDisplayCutoutMode =
+                    WindowManager.LayoutParams
+                            .LAYOUT_IN_DISPLAY_CUTOUT_MODE_ALWAYS;
+        }
+        if (Build.VERSION.SDK_INT >= 30) {
+            touchLp.setFitInsetsTypes(0);
+            touchLp.setFitInsetsSides(0);
+        }
+        touchLp.gravity = Gravity.TOP | Gravity.LEFT;
+        touchLp.windowAnimations = 0;
+        touchLp.flags |= WindowManager.LayoutParams.FLAG_NOT_TOUCHABLE;
+        touchView.setVisibility(View.INVISIBLE);
         applyIslandLayout();
         // ウィンドウを事前に追加しておき、表示切替は可視性だけで行う
         // （addView/removeViewの遅延で出現が遅れるのを避ける）
         island.setVisibility(android.view.View.INVISIBLE);
-        islandLp.flags |= WindowManager.LayoutParams.FLAG_NOT_TOUCHABLE;
         try {
             wm.addView(island, islandLp);
             islandAdded = true;
+            wm.addView(touchView, touchLp);
+            touchAdded = true;
         } catch (Exception ignored) {}
         INSTANCES.add(this);
 
@@ -320,11 +361,11 @@ final class IslandController {
             appliedCover = cover;
         }
         centerXPx = dm.widthPixels / 2 + Math.round(offsetX * density);
-        boolean exp = island.isFrameExpanded();
-        int nw = island.frameWidthPx(exp);
-        int nh = island.frameHeightPx(exp);
-        int nx = centerXPx - nw / 2;
         int ny = Math.round((8 + offsetY) * density);
+        // 見た目窓は常時カード寸法で固定（表示中リサイズしない）
+        int nw = island.frameWidthPx(true);
+        int nh = island.frameHeightPx(true);
+        int nx = centerXPx - nw / 2;
         if (nx != lastLpX || ny != lastLpY
                 || nw != islandLp.width || nh != islandLp.height) {
             lastLpX = nx;
@@ -338,6 +379,26 @@ final class IslandController {
                 catch (Exception ignored) {}
             }
         }
+        // タッチ窓だけピル寸法⇄カード寸法（透明なので瞬間移動しない）
+        if (touchLp != null) {
+            boolean exp = island.isFrameExpanded();
+            int tw = island.frameWidthPx(exp);
+            int th = island.frameHeightPx(exp);
+            int tx = centerXPx - tw / 2;
+            if (tx != lastTouchX || ny != lastTouchY
+                    || tw != touchLp.width || th != touchLp.height) {
+                lastTouchX = tx;
+                lastTouchY = ny;
+                touchLp.width = tw;
+                touchLp.height = th;
+                touchLp.x = tx;
+                touchLp.y = ny;
+                if (touchAdded && wm != null) {
+                    try { wm.updateViewLayout(touchView, touchLp); }
+                    catch (Exception ignored) {}
+                }
+            }
+        }
     }
 
     void destroy() {
@@ -348,6 +409,10 @@ final class IslandController {
             try { wm.removeView(island); } catch (Exception ignored) {}
             islandAdded = false;
             islandShown = false;
+        }
+        if (touchAdded && wm != null && touchView != null) {
+            try { wm.removeView(touchView); } catch (Exception ignored) {}
+            touchAdded = false;
         }
         if (displayListenerRegistered) {
             try {
@@ -545,14 +610,27 @@ final class IslandController {
                 wm.addView(island, islandLp);
                 islandAdded = true;
             }
-            if (visible) {
-                islandLp.flags &= ~WindowManager.LayoutParams.FLAG_NOT_TOUCHABLE;
-                island.setVisibility(android.view.View.VISIBLE);
-            } else {
-                islandLp.flags |= WindowManager.LayoutParams.FLAG_NOT_TOUCHABLE;
-                island.setVisibility(android.view.View.INVISIBLE);
+            if (!touchAdded && touchView != null) {
+                wm.addView(touchView, touchLp);
+                touchAdded = true;
             }
-            wm.updateViewLayout(island, islandLp);
+            if (visible) {
+                island.setVisibility(android.view.View.VISIBLE);
+                if (touchView != null) {
+                    touchLp.flags &=
+                            ~WindowManager.LayoutParams.FLAG_NOT_TOUCHABLE;
+                    touchView.setVisibility(android.view.View.VISIBLE);
+                    wm.updateViewLayout(touchView, touchLp);
+                }
+            } else {
+                island.setVisibility(android.view.View.INVISIBLE);
+                if (touchView != null) {
+                    touchLp.flags |=
+                            WindowManager.LayoutParams.FLAG_NOT_TOUCHABLE;
+                    touchView.setVisibility(android.view.View.INVISIBLE);
+                    wm.updateViewLayout(touchView, touchLp);
+                }
+            }
         } catch (Exception ignored) {}
     }
 }
