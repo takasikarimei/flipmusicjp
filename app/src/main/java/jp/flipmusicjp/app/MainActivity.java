@@ -123,7 +123,7 @@ public class MainActivity extends Activity {
     private VisualizerView visualizer;
     private String lastTrackKey = "";
     private TransportButton shuffleBtn, prevBtn, playBtn, nextBtn, plusBtn;
-    private GlassButton volDownBtn, volUpBtn, gearBtn, playlistBtn;
+    private GlassButton volDownBtn, volUpBtn, gearBtn;
     private LiquidTextButton actionBtn;
     private LinearLayout statusBox;
     private boolean coverMode = false;
@@ -182,18 +182,6 @@ public class MainActivity extends Activity {
     private TextView settingsNote;
     private boolean suppressToggleEvents = false;
 
-    // Spotifyプレイリストシート（v5.2.17）
-    private FrameLayout playlistSheet;
-    private LinearLayout playlistContent;
-    private TextView playlistStatus;
-    private java.util.List<SpotifyPlaylists.Item> apiPlaylists =
-            new java.util.ArrayList<>();
-    private boolean apiPlaylistsLoading = false;
-    private String apiPlaylistsError = "";
-    private final java.util.Map<String, Bitmap> playlistImages =
-            new java.util.HashMap<>();
-    private final java.util.concurrent.ExecutorService spotifyExecutor =
-            java.util.concurrent.Executors.newFixedThreadPool(3);
 
     private MediaSessionManager msm;
     private MediaController controller;
@@ -258,15 +246,12 @@ public class MainActivity extends Activity {
                 Glass.tiltY = tiltSmoothY;
                 if (transportRow != null) transportRow.invalidate();
                 if (gearBtn != null) gearBtn.invalidate();
-                if (playlistBtn != null) playlistBtn.invalidate();
                 if (volDownBtn != null) volDownBtn.invalidate();
                 if (volUpBtn != null) volUpBtn.invalidate();
             }
             // シェイクで次の曲（設定ON時のみ。強い振りを短時間に2回で発火）
             if (Prefs.shakeNext(MainActivity.this) && playing && !aodDimmed
-                    && (sheet == null || sheet.getVisibility() != View.VISIBLE)
-                    && (playlistSheet == null
-                    || playlistSheet.getVisibility() != View.VISIBLE)) {
+                    && (sheet == null || sheet.getVisibility() != View.VISIBLE)) {
                 double g = Math.sqrt(ax * ax + ay * ay + az * az) / 9.81;
                 long now = SystemClock.uptimeMillis();
                 if (g > 2.4) {
@@ -491,15 +476,6 @@ public class MainActivity extends Activity {
         topRow.addView(clock, new LinearLayout.LayoutParams(
                 LinearLayout.LayoutParams.WRAP_CONTENT,
                 LinearLayout.LayoutParams.WRAP_CONTENT));
-        playlistBtn = new GlassButton(this);
-        playlistBtn.setText("リスト");
-        playlistBtn.setTextSize(13);
-        playlistBtn.setContentDescription("Spotifyプレイリスト");
-        playlistBtn.setOnClickListener(v -> togglePlaylistSheet());
-        LinearLayout.LayoutParams plLp =
-                new LinearLayout.LayoutParams(dp(64), dp(34));
-        plLp.setMargins(0, 0, dp(6), 0);
-        topRow.addView(playlistBtn, plLp);
         gearBtn = new GlassButton(this);
         gearBtn.setText("設定");
         gearBtn.setTextSize(13);
@@ -723,7 +699,6 @@ public class MainActivity extends Activity {
                 FrameLayout.LayoutParams.MATCH_PARENT));
 
         buildSheet();
-        buildPlaylistSheet();
         // 初回機種モード選択（最前面。内容は showModeSelection で構築）
         modeOverlay = new FrameLayout(this);
         modeOverlay.setVisibility(View.GONE);
@@ -822,15 +797,6 @@ public class MainActivity extends Activity {
                 sheetContent.setPadding(dp(18), dp(4), sheetRight, sheetBottom);
             }
         }
-        if (playlistContent != null) {
-            int sheetRight = dp(18) + camInset;
-            int sheetBottom = dp(20) + Math.min(insetB, dp(28));
-            if (playlistContent.getPaddingRight() != sheetRight
-                    || playlistContent.getPaddingBottom() != sheetBottom) {
-                playlistContent.setPadding(dp(18), dp(4),
-                        sheetRight, sheetBottom);
-            }
-        }
         if (compactMode) applyCompactSizing(w, h);
     }
 
@@ -906,17 +872,6 @@ public class MainActivity extends Activity {
             gearBtn.setLayoutParams(gLp);
         }
         gearBtn.setTextSize(TypedValue.COMPLEX_UNIT_PX, Math.max(dp(10), h * 0.062f));
-        if (playlistBtn != null) {
-            LinearLayout.LayoutParams plLp =
-                    (LinearLayout.LayoutParams) playlistBtn.getLayoutParams();
-            if (plLp != null) {
-                plLp.width = dp(52);
-                plLp.height = Math.max(dp(24), (int) (h * 0.13f));
-                playlistBtn.setLayoutParams(plLp);
-            }
-            playlistBtn.setTextSize(TypedValue.COMPLEX_UNIT_PX,
-                    Math.max(dp(10), h * 0.062f));
-        }
         // 状態メッセージのボタンも低背に
         LinearLayout.LayoutParams aLp =
                 (LinearLayout.LayoutParams) actionBtn.getLayoutParams();
@@ -1080,8 +1035,7 @@ public class MainActivity extends Activity {
                 "5. 自動表示と重ねて表示",
                 "6. ダイナミックアイランド風表示",
                 "7. ビジュアライザーの音の取り方",
-                "8. Spotifyプレイリスト（任意）",
-                "9. テーマを選ぶ",
+                "8. テーマを選ぶ",
                 "セットアップ完了",
         };
         String[] descs = {
@@ -1092,7 +1046,6 @@ public class MainActivity extends Activity {
                 "閉じた状態でカバー画面を点けたら自動で表示できます。「他のアプリの上に表示」許可が必要です。Shizuku許可済みならシェル権限でカバー画面へ直接起動を試みます（Good Lockなし運用の要です）。",
                 "他アプリ使用中に上部へ黒いピルを表示できます。常時表示には重ねて表示の許可が必要です。",
                 "既定はシミュレーションです。実音声に反応させたい場合は Shizuku（マイク不要）かマイク許可を選べます。あとから設定でも変えられます。",
-                "任意です。カバー画面の「リスト」からSpotifyのプレイリストを選んで再生できます。登録なしでも、Spotifyでコピーしたプレイリストの共有リンクを貼って保存すれば使えます。自分のプレイリスト一覧まで出したい場合は、任意でSpotify連携（自分のClient ID＋PKCE）もできます。Client Secretは不要です（入力しないでください）。やらなくても基本機能は使え、あとから設定→Spotifyプレイリストでもできます。",
                 "見た目のテーマを選んでください。ジャケット連動カラーも設定で変えられます。",
                 "おつかれさまでした。設定はあとからいつでも変更できます。初回セットアップは設定から再実行もできます。",
         };
@@ -1121,9 +1074,6 @@ public class MainActivity extends Activity {
                 + " / 重ねて表示: " + (canDrawOverlays() ? "許可済み ✓" : "未許可");
         else if (wizardStep == 2) state = ShizukuHelper.isGranted(this)
                 ? "現在の状態: Shizuku許可済み ✓" : "現在の状態: 未許可（任意）";
-        else if (wizardStep == 7) state = "現在の状態: 保存リスト "
-                + SpotifyPlaylists.manualItems(this).size() + "件 / Spotify連携: "
-                + (SpotifyPlaylists.isLinked(this) ? "連携中 ✓" : "未連携（任意）");
         if (!state.isEmpty()) {
             TextView st = tv(state, 13, accent, true);
             st.setGravity(Gravity.LEFT);
@@ -1211,99 +1161,6 @@ public class MainActivity extends Activity {
                         });
             }
         } else if (wizardStep == 7) {
-            // Spotifyプレイリスト（任意）: 登録なし保存＋任意のWeb API連携
-            TextView manualHead = tv("登録なしで使う（共有リンクを貼るだけ）",
-                    13, 0xE6FFFFFF, true);
-            manualHead.setGravity(Gravity.LEFT);
-            LinearLayout.LayoutParams mhLp = new LinearLayout.LayoutParams(
-                    LinearLayout.LayoutParams.MATCH_PARENT,
-                    LinearLayout.LayoutParams.WRAP_CONTENT);
-            mhLp.setMargins(0, dp(12), 0, 0);
-            options.addView(manualHead, mhLp);
-            EditText nameInput = settingsInput("名前（例: お気に入り）", "",
-                    InputType.TYPE_CLASS_TEXT);
-            LinearLayout.LayoutParams wnLp = new LinearLayout.LayoutParams(
-                    LinearLayout.LayoutParams.MATCH_PARENT,
-                    LinearLayout.LayoutParams.WRAP_CONTENT);
-            wnLp.setMargins(0, dp(8), 0, 0);
-            options.addView(nameInput, wnLp);
-            EditText urlInput = settingsInput(
-                    "プレイリストURL / URIを貼る", "",
-                    InputType.TYPE_CLASS_TEXT
-                            | InputType.TYPE_TEXT_VARIATION_URI);
-            LinearLayout.LayoutParams wuLp = new LinearLayout.LayoutParams(
-                    LinearLayout.LayoutParams.MATCH_PARENT,
-                    LinearLayout.LayoutParams.WRAP_CONTENT);
-            wuLp.setMargins(0, dp(8), 0, 0);
-            options.addView(urlInput, wuLp);
-            addWizardAction(options, "プレイリストを保存", () -> {
-                String id = SpotifyPlaylists.parsePlaylistId(
-                        urlInput.getText().toString());
-                if (id == null) {
-                    toast("プレイリストのURL/URIを確認してください"
-                            + "（open.spotify.com/playlist/… の形）");
-                    return;
-                }
-                String name = nameInput.getText().toString().trim();
-                SpotifyPlaylists.addManual(this,
-                        name.isEmpty() ? "プレイリスト" : name, id);
-                toast("保存しました。「リスト」から再生できます");
-                buildWizardStep();
-            });
-
-            TextView apiHead = tv("Spotify連携（任意・Web API）",
-                    13, 0xE6FFFFFF, true);
-            apiHead.setGravity(Gravity.LEFT);
-            LinearLayout.LayoutParams wahLp = new LinearLayout.LayoutParams(
-                    LinearLayout.LayoutParams.MATCH_PARENT,
-                    LinearLayout.LayoutParams.WRAP_CONTENT);
-            wahLp.setMargins(0, dp(18), 0, dp(6));
-            options.addView(apiHead, wahLp);
-            TextView apiNote = tv("連携すると自分のプレイリスト一覧"
-                    + "（画像・曲数付き）が「リスト」に出て、そのまま再生できます。"
-                    + "連携には自分でSpotifyの開発者登録が必要です（自己責任）:\n"
-                    + "1. developer.spotify.com/dashboard でアプリを作成\n"
-                    + "2. Redirect URIに flipmusicjp://spotify-callback を登録\n"
-                    + "3. Web APIにチェックして保存\n"
-                    + "4. Client IDを下に貼って「Spotifyと連携」\n"
-                    + "Client Secretは不要です（入力しないでください）。"
-                    + "再生にはSpotify Premiumと再生先デバイスが必要です。"
-                    + "開発モードのアプリは、所有者にPremiumが必要で、"
-                    + "使えるのは許可リストに入れた最大5人までです。"
-                    + "トークンはこの端末の中だけに保存されます。",
-                    11, 0xCCFFFFFF, false);
-            apiNote.setGravity(Gravity.LEFT);
-            options.addView(apiNote);
-            EditText clientInput = settingsInput("Client IDを貼る",
-                    SpotifyPlaylists.clientId(this),
-                    InputType.TYPE_CLASS_TEXT
-                            | InputType.TYPE_TEXT_FLAG_NO_SUGGESTIONS);
-            LinearLayout.LayoutParams wcLp = new LinearLayout.LayoutParams(
-                    LinearLayout.LayoutParams.MATCH_PARENT,
-                    LinearLayout.LayoutParams.WRAP_CONTENT);
-            wcLp.setMargins(0, dp(8), 0, 0);
-            options.addView(clientInput, wcLp);
-            boolean linked = SpotifyPlaylists.isLinked(this);
-            addWizardAction(options,
-                    linked ? "Spotifyと再連携する" : "Spotifyと連携", () -> {
-                String clientId = clientInput.getText().toString().trim();
-                if (!clientId.matches("[A-Za-z0-9_-]{10,64}")) {
-                    toast("Client IDを確認してください");
-                    return;
-                }
-                SpotifyPlaylists.setClientId(this, clientId);
-                try {
-                    String url = SpotifyPlaylists.buildAuthUrl(this, clientId);
-                    startActivity(new Intent(Intent.ACTION_VIEW, Uri.parse(url)));
-                    toast("ブラウザでSpotifyの許可をしてください");
-                } catch (Exception e) {
-                    toast("連携を開始できませんでした");
-                }
-            });
-            // 明確なスキップボタン（このステップは任意）
-            addWizardAction(options, "このステップをスキップ", () ->
-                    startWizard(wizardStep + 1));
-        } else if (wizardStep == 8) {
             for (int i = 0; i < Appearance.THEMES.length; i++) {
                 final int idx = i;
                 addWizardChoice(options, Appearance.THEMES[i].name,
@@ -1527,10 +1384,8 @@ public class MainActivity extends Activity {
                 Prefs.vizAlpha(this) / 100f, Prefs.vizSpeed(this) / 100f);
         if (island != null) {
             // 設定シート表示中はアイランドを隠す（位置プレビュー中を除く）
-            boolean sheetOpen = (sheet != null
-                    && sheet.getVisibility() == View.VISIBLE)
-                    || (playlistSheet != null
-                    && playlistSheet.getVisibility() == View.VISIBLE);
+            boolean sheetOpen = sheet != null
+                    && sheet.getVisibility() == View.VISIBLE;
             boolean hideOnCover = Prefs.islandHideOnCover(this)
                     && isCoverScreen() && !islandPreviewing;
             boolean hideInApp = Prefs.islandHideInApp(this)
@@ -1581,10 +1436,6 @@ public class MainActivity extends Activity {
         volUpBtn.setGlassStyle(glassStyle, glassBackdrop, pillRadius);
         gearBtn.setTextColor(0xE6FFFFFF);
         gearBtn.setGlassStyle(glassStyle, glassBackdrop, -1);
-        if (playlistBtn != null) {
-            playlistBtn.setTextColor(0xE6FFFFFF);
-            playlistBtn.setGlassStyle(glassStyle, glassBackdrop, -1);
-        }
         // アクセントは1本の補間で全UIに反映する（曲切替で色が滑らかに移る）
         animateAccentTo(accent);
 
@@ -1600,17 +1451,6 @@ public class MainActivity extends Activity {
                 gearBtn.setLayoutParams(gLp);
             }
             gearBtn.setTextSize(13);
-            if (playlistBtn != null) {
-                LinearLayout.LayoutParams plLp =
-                        (LinearLayout.LayoutParams) playlistBtn.getLayoutParams();
-                if (plLp != null && (plLp.width != dp(64)
-                        || plLp.height != dp(34))) {
-                    plLp.width = dp(64);
-                    plLp.height = dp(34);
-                    playlistBtn.setLayoutParams(plLp);
-                }
-                playlistBtn.setTextSize(13);
-            }
             LinearLayout.LayoutParams pLp =
                     (LinearLayout.LayoutParams) progress.getLayoutParams();
             if (pLp != null && pLp.height != dp(46)) {
@@ -1769,8 +1609,7 @@ public class MainActivity extends Activity {
                     glassBackdrop.blurredArt = blurredArt;
                     if (transportRow != null) transportRow.invalidate();
                     if (gearBtn != null) gearBtn.invalidate();
-                    if (playlistBtn != null) playlistBtn.invalidate();
-                    if (volDownBtn != null) volDownBtn.invalidate();
+                        if (volDownBtn != null) volDownBtn.invalidate();
                     if (volUpBtn != null) volUpBtn.invalidate();
                     if (displayedAccent != 0) {
                         applyAccentOnly(displayedAccent);
@@ -2319,607 +2158,6 @@ public class MainActivity extends Activity {
         btn.setLiquidStyle(Prefs.btnStyle(this), glassBackdrop,
                 displayedAccent != 0 ? displayedAccent : Appearance.accent(this),
                 selected);
-    }
-
-    // ---------- Spotifyプレイリスト（v5.2.17） ----------
-    private void buildPlaylistSheet() {
-        playlistSheet = new FrameLayout(this);
-        playlistSheet.setVisibility(View.GONE);
-        View scrim = new View(this);
-        scrim.setBackgroundColor(0x66000000);
-        scrim.setOnClickListener(v -> togglePlaylistSheet());
-        playlistSheet.addView(scrim, new FrameLayout.LayoutParams(
-                FrameLayout.LayoutParams.MATCH_PARENT,
-                FrameLayout.LayoutParams.MATCH_PARENT));
-
-        LinearLayout panel = new LinearLayout(this);
-        panel.setOrientation(LinearLayout.VERTICAL);
-        GradientDrawable panelBg = new GradientDrawable(
-                GradientDrawable.Orientation.TOP_BOTTOM,
-                new int[]{0xF71E1E28, 0xF70E0E14});
-        panelBg.setShape(GradientDrawable.RECTANGLE);
-        float pr = dp(28);
-        panelBg.setCornerRadii(new float[]{pr, pr, pr, pr, 0, 0, 0, 0});
-        panelBg.setStroke(Math.max(1, dp(1)), 0x59FFFFFF);
-        panel.setBackground(panelBg);
-        playlistSheet.addView(panel, new FrameLayout.LayoutParams(
-                FrameLayout.LayoutParams.MATCH_PARENT,
-                FrameLayout.LayoutParams.WRAP_CONTENT, Gravity.BOTTOM));
-
-        View handle = new View(this);
-        handle.setBackground(Appearance.rounded(0x55FFFFFF, dp(999)));
-        LinearLayout.LayoutParams hLp = new LinearLayout.LayoutParams(dp(44), dp(5));
-        hLp.gravity = Gravity.CENTER_HORIZONTAL;
-        hLp.setMargins(0, dp(10), 0, dp(4));
-        panel.addView(handle, hLp);
-
-        LinearLayout head = new LinearLayout(this);
-        head.setOrientation(LinearLayout.HORIZONTAL);
-        head.setGravity(Gravity.CENTER_VERTICAL);
-        head.setPadding(dp(18), dp(2), dp(10), dp(2));
-        TextView headTitle = tv("Spotifyプレイリスト", 18, Color.WHITE, true);
-        headTitle.setGravity(Gravity.LEFT | Gravity.CENTER_VERTICAL);
-        head.addView(headTitle, new LinearLayout.LayoutParams(0,
-                LinearLayout.LayoutParams.WRAP_CONTENT, 1f));
-        LiquidTextButton refresh = new LiquidTextButton(this);
-        refresh.setText("更新");
-        refresh.setTextSize(13);
-        refresh.setAllCaps(false);
-        refresh.setMinWidth(0); refresh.setMinimumWidth(0);
-        refresh.setMinHeight(0); refresh.setMinimumHeight(0);
-        refresh.setPadding(0, 0, 0, 0);
-        refresh.setTextColor(Color.WHITE);
-        styleLiquid(refresh, false);
-        refresh.setContentDescription("プレイリストを更新");
-        refresh.setOnClickListener(v -> refreshApiPlaylists(true));
-        LinearLayout.LayoutParams rLp = new LinearLayout.LayoutParams(dp(58), dp(38));
-        rLp.setMargins(0, 0, dp(6), 0);
-        head.addView(refresh, rLp);
-        LiquidTextButton close = new LiquidTextButton(this);
-        close.setText("✕");
-        close.setTextSize(15);
-        close.setAllCaps(false);
-        close.setMinWidth(0); close.setMinimumWidth(0);
-        close.setMinHeight(0); close.setMinimumHeight(0);
-        close.setPadding(0, 0, 0, 0);
-        close.setTextColor(Color.WHITE);
-        styleLiquid(close, false);
-        close.setContentDescription("閉じる");
-        close.setOnClickListener(v -> togglePlaylistSheet());
-        head.addView(close, new LinearLayout.LayoutParams(dp(38), dp(38)));
-        panel.addView(head);
-
-        playlistStatus = tv("", 12, 0xCCFFFFFF, false);
-        playlistStatus.setGravity(Gravity.LEFT);
-        playlistStatus.setPadding(dp(18), dp(2), dp(18), dp(4));
-        panel.addView(playlistStatus);
-
-        ScrollView scroll = new ScrollView(this);
-        scroll.setFillViewport(false);
-        playlistContent = new LinearLayout(this);
-        playlistContent.setOrientation(LinearLayout.VERTICAL);
-        playlistContent.setPadding(dp(18), dp(4), dp(18), dp(20));
-        scroll.addView(playlistContent);
-        panel.addView(scroll, new LinearLayout.LayoutParams(
-                LinearLayout.LayoutParams.MATCH_PARENT, 0, 1f));
-
-        root.addView(playlistSheet, new FrameLayout.LayoutParams(
-                FrameLayout.LayoutParams.MATCH_PARENT,
-                FrameLayout.LayoutParams.MATCH_PARENT));
-    }
-
-    private void togglePlaylistSheet() {
-        if (playlistSheet == null) return;
-        boolean show = playlistSheet.getVisibility() != View.VISIBLE;
-        if (show) {
-            islandPreviewing = false;
-            handler.removeCallbacks(collapseIslandRunnable);
-            if (island != null) {
-                island.collapse();
-                island.setVisibility(View.GONE);
-            }
-            renderPlaylistContent();
-            LinearLayout panel = (LinearLayout) playlistSheet.getChildAt(1);
-            FrameLayout.LayoutParams lp =
-                    (FrameLayout.LayoutParams) panel.getLayoutParams();
-            int rh = root.getHeight();
-            lp.height = rh > 0 ? (int) (rh * 0.82f)
-                    : FrameLayout.LayoutParams.WRAP_CONTENT;
-            panel.setLayoutParams(lp);
-            playlistSheet.setVisibility(View.VISIBLE);
-            if (root != null) root.bringChildToFront(playlistSheet);
-            playlistSheet.setAlpha(0f);
-            panel.setPivotX(panel.getWidth() > 0 ? panel.getWidth() / 2f
-                    : root.getWidth() / 2f);
-            panel.setPivotY(panel.getHeight() > 0 ? panel.getHeight()
-                    : root.getHeight());
-            panel.setScaleX(0.92f);
-            panel.setScaleY(0.94f);
-            panel.setTranslationY(dp(24));
-            Springs.alpha(playlistSheet, 1f, 0.35f, 1f, null);
-            Springs.viewIn(panel, 0L, 0.5f, 0.82f);
-            refreshApiPlaylists(false);
-        } else {
-            LinearLayout panel = (LinearLayout) playlistSheet.getChildAt(1);
-            Springs.alpha(playlistSheet, 0f, 0.32f, 1f, () -> {
-                if (playlistSheet.getVisibility() == View.VISIBLE
-                        && playlistSheet.getAlpha() < 0.1f) {
-                    playlistSheet.setVisibility(View.GONE);
-                }
-            });
-            Springs.scale(panel, 0.94f, 0.38f, 0.9f);
-            applyAppearance();
-            resetAodIdleTimer();
-        }
-    }
-
-    /** 保存済み＋連携分をIDで統合（連携分は画像・曲数を優先）。 */
-    private java.util.List<SpotifyPlaylists.Item> mergedPlaylists() {
-        java.util.Map<String, SpotifyPlaylists.Item> byId =
-                new java.util.LinkedHashMap<>();
-        for (SpotifyPlaylists.Item it : SpotifyPlaylists.manualItems(this)) {
-            byId.put(it.id, it);
-        }
-        for (SpotifyPlaylists.Item it : apiPlaylists) {
-            it.manual = byId.containsKey(it.id);
-            byId.put(it.id, it);
-        }
-        return new java.util.ArrayList<>(byId.values());
-    }
-
-    private void renderPlaylistContent() {
-        if (playlistContent == null) return;
-        playlistContent.removeAllViews();
-        boolean linked = SpotifyPlaylists.isLinked(this);
-        if (playlistStatus != null) {
-            playlistStatus.setText(apiPlaylistsLoading
-                    ? "Spotifyからプレイリストを取得しています…"
-                    : !apiPlaylistsError.isEmpty() ? apiPlaylistsError
-                    : linked ? "連携中。タップでそのまま再生します"
-                    : "保存済みリスト。タップで再生を試みます"
-                            + "（連携は設定から）");
-        }
-        java.util.List<SpotifyPlaylists.Item> items = mergedPlaylists();
-        if (items.isEmpty()) {
-            TextView empty = tv("まだプレイリストがありません。\n"
-                    + "設定でSpotifyのプレイリストURLを貼って保存するか、"
-                    + "Spotify連携をすると自分のリストがここに出ます。",
-                    14, 0xE6FFFFFF, false);
-            empty.setGravity(Gravity.LEFT);
-            empty.setPadding(0, dp(10), 0, dp(6));
-            playlistContent.addView(empty);
-            LiquidTextButton openSettings = new LiquidTextButton(this);
-            openSettings.setText("設定で追加・連携する");
-            openSettings.setTextSize(15);
-            openSettings.setAllCaps(false);
-            openSettings.setTextColor(Color.WHITE);
-            styleLiquid(openSettings, true);
-            openSettings.setOnClickListener(v -> {
-                playlistSheet.setVisibility(View.GONE);
-                if (sheet.getVisibility() != View.VISIBLE) toggleSheet();
-            });
-            playlistContent.addView(openSettings,
-                    new LinearLayout.LayoutParams(
-                            LinearLayout.LayoutParams.MATCH_PARENT, dp(50)));
-            return;
-        }
-        for (SpotifyPlaylists.Item item : items) {
-            playlistContent.addView(playlistRow(item));
-        }
-        TextView hint = tv("保存済みリストは長押しで削除できます。",
-                11, 0x99FFFFFF, false);
-        hint.setGravity(Gravity.LEFT);
-        hint.setPadding(0, dp(8), 0, 0);
-        playlistContent.addView(hint);
-    }
-
-    private View playlistRow(SpotifyPlaylists.Item item) {
-        LinearLayout row = new LinearLayout(this);
-        row.setOrientation(LinearLayout.HORIZONTAL);
-        row.setGravity(Gravity.CENTER_VERTICAL);
-        row.setPadding(dp(10), dp(8), dp(10), dp(8));
-        GradientDrawable bg = new GradientDrawable(
-                GradientDrawable.Orientation.TL_BR,
-                new int[]{0x26FFFFFF, 0x12FFFFFF});
-        bg.setCornerRadius(dp(18));
-        bg.setStroke(Math.max(1, dp(1)), 0x33FFFFFF);
-        row.setBackground(bg);
-        row.setContentDescription(item.name + "を再生");
-
-        FrameLayout thumbWrap = new FrameLayout(this);
-        TextView note = tv("♪", 22, 0xE6FFFFFF, true);
-        note.setBackground(Appearance.rounded(0xFF1DB954, dp(12)));
-        thumbWrap.addView(note, new FrameLayout.LayoutParams(
-                FrameLayout.LayoutParams.MATCH_PARENT,
-                FrameLayout.LayoutParams.MATCH_PARENT));
-        ImageView thumb = new ImageView(this);
-        thumb.setScaleType(ImageView.ScaleType.CENTER_CROP);
-        thumb.setClipToOutline(true);
-        thumb.setOutlineProvider(new ViewOutlineProvider() {
-            @Override public void getOutline(View view, Outline outline) {
-                outline.setRoundRect(0, 0, view.getWidth(),
-                        view.getHeight(), dp(12));
-            }
-        });
-        thumbWrap.addView(thumb, new FrameLayout.LayoutParams(
-                FrameLayout.LayoutParams.MATCH_PARENT,
-                FrameLayout.LayoutParams.MATCH_PARENT));
-        if (item.imageUrl != null && !item.imageUrl.isEmpty()) {
-            Bitmap cached = playlistImages.get(item.imageUrl);
-            if (cached != null && !cached.isRecycled()) {
-                thumb.setImageBitmap(cached);
-            } else {
-                final String url = item.imageUrl;
-                thumb.setTag(url);
-                spotifyExecutor.execute(() -> {
-                    Bitmap b = loadArtUri(url);
-                    if (b == null) return;
-                    synchronized (playlistImages) {
-                        if (playlistImages.size() > 60) {
-                            playlistImages.clear();
-                        }
-                        playlistImages.put(url, b);
-                    }
-                    runOnUiThread(() -> {
-                        if (url.equals(thumb.getTag())) {
-                            thumb.setImageBitmap(b);
-                        }
-                    });
-                });
-            }
-        }
-        row.addView(thumbWrap, new LinearLayout.LayoutParams(dp(54), dp(54)));
-
-        LinearLayout texts = new LinearLayout(this);
-        texts.setOrientation(LinearLayout.VERTICAL);
-        texts.setGravity(Gravity.CENTER_VERTICAL);
-        texts.setPadding(dp(12), 0, dp(8), 0);
-        TextView name = tv(item.name, 16, Color.WHITE, true);
-        name.setGravity(Gravity.LEFT | Gravity.CENTER_VERTICAL);
-        name.setSingleLine(true);
-        name.setEllipsize(TextUtils.TruncateAt.END);
-        texts.addView(name);
-        String sub = (item.trackCount >= 0
-                ? item.trackCount + "曲 ・ " : "") + item.sourceLabel();
-        TextView subView = tv(sub, 12, 0xCCFFFFFF, false);
-        subView.setGravity(Gravity.LEFT | Gravity.CENTER_VERTICAL);
-        subView.setSingleLine(true);
-        texts.addView(subView);
-        row.addView(texts, new LinearLayout.LayoutParams(0,
-                LinearLayout.LayoutParams.WRAP_CONTENT, 1f));
-
-        TextView play = tv("▶", 17, Color.WHITE, true);
-        play.setBackground(Appearance.rounded(
-                Appearance.withAlpha(Appearance.accent(this), 0xCC), dp(999)));
-        row.addView(play, new LinearLayout.LayoutParams(dp(46), dp(46)));
-
-        row.setOnClickListener(v -> playPlaylist(item));
-        if (item.manual) {
-            row.setOnLongClickListener(v -> {
-                new AlertDialog.Builder(this)
-                        .setTitle("保存済みリストから削除")
-                        .setMessage("「" + item.name
-                                + "」を保存済みリストから削除しますか？")
-                        .setPositiveButton("削除", (d, w) -> {
-                            SpotifyPlaylists.removeManual(this, item.id);
-                            renderPlaylistContent();
-                        })
-                        .setNegativeButton("やめる", null)
-                        .show();
-                return true;
-            });
-        }
-        LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(
-                LinearLayout.LayoutParams.MATCH_PARENT,
-                LinearLayout.LayoutParams.WRAP_CONTENT);
-        lp.setMargins(0, dp(4), 0, dp(4));
-        row.setLayoutParams(lp);
-        row.setMinimumHeight(dp(70));
-        return row;
-    }
-
-    private void refreshApiPlaylists(boolean manual) {
-        if (!SpotifyPlaylists.isLinked(this)) {
-            if (manual) toast("Spotify連携はまだです（設定から連携できます）");
-            return;
-        }
-        if (apiPlaylistsLoading) return;
-        apiPlaylistsLoading = true;
-        apiPlaylistsError = "";
-        renderPlaylistContent();
-        spotifyExecutor.execute(() -> {
-            try {
-                java.util.List<SpotifyPlaylists.Item> items =
-                        SpotifyPlaylists.fetchPlaylists(this);
-                runOnUiThread(() -> {
-                    apiPlaylists = items;
-                    apiPlaylistsLoading = false;
-                    apiPlaylistsError = "";
-                    renderPlaylistContent();
-                });
-            } catch (Exception e) {
-                runOnUiThread(() -> {
-                    apiPlaylistsLoading = false;
-                    apiPlaylistsError = e.getMessage() != null
-                            ? e.getMessage() : "取得に失敗しました";
-                    renderPlaylistContent();
-                });
-            }
-        });
-    }
-
-    private void playPlaylist(SpotifyPlaylists.Item item) {
-        haptic(playlistBtn);
-        if (playlistSheet != null) playlistSheet.setVisibility(View.GONE);
-        applyAppearance();
-        if (SpotifyPlaylists.isLinked(this)) {
-            toast("「" + item.name + "」を再生しています…");
-            spotifyExecutor.execute(() -> {
-                int code = SpotifyPlaylists.playViaApi(this, item.uri());
-                runOnUiThread(() -> {
-                    if (code == 204) {
-                        toast("「" + item.name + "」を再生中");
-                        handler.postDelayed(this::refreshController, 800L);
-                    } else {
-                        String why = code == 404
-                                ? "再生先が見つからないため"
-                                : code == 403
-                                ? "Web APIでは再生できないため"
-                                : "Web APIで再生できなかったため";
-                        playPlaylistLocal(item, why);
-                    }
-                });
-            });
-        } else {
-            playPlaylistLocal(item, null);
-        }
-    }
-
-    /**
-     * 登録なし経路: SpotifyのメディアセッションへplayFromUriを試し、
-     * セッションが無い／対応していない／失敗したらディープリンクで開く。
-     * playFromUriは成否を返さないため、送れた場合はその旨を表示する。
-     */
-    private void playPlaylistLocal(SpotifyPlaylists.Item item, String why) {
-        MediaController spotify = null;
-        try {
-            if (msm != null && hasListenerPermission()) {
-                java.util.List<MediaController> list =
-                        msm.getActiveSessions(
-                                new ComponentName(this, MediaListener.class));
-                if (list != null) {
-                    for (MediaController mc : list) {
-                        if ("com.spotify.music".equals(mc.getPackageName())) {
-                            spotify = mc;
-                            break;
-                        }
-                    }
-                }
-            }
-        } catch (Exception ignored) {}
-        if (spotify != null) {
-            try {
-                PlaybackState st = spotify.getPlaybackState();
-                long actions = st != null ? st.getActions() : 0L;
-                if (actions == 0L
-                        || (actions & PlaybackState.ACTION_PLAY_FROM_URI) != 0) {
-                    spotify.getTransportControls().playFromUri(
-                            Uri.parse(item.uri()), null);
-                    toast((why != null ? why + "、" : "")
-                            + "Spotifyへ「" + item.name
-                            + "」の再生を送りました");
-                    handler.postDelayed(this::refreshController, 800L);
-                    return;
-                }
-            } catch (Exception ignored) {}
-        }
-        // ディープリンクでSpotifyを開く（再生開始はSpotify側の挙動次第）
-        Intent deep = new Intent(Intent.ACTION_VIEW, Uri.parse(item.uri()));
-        deep.setPackage("com.spotify.music");
-        deep.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK);
-        try {
-            startActivity(deep);
-            toast((why != null ? why + "、" : "")
-                    + "Spotifyで「" + item.name + "」を開きました");
-            return;
-        } catch (Exception ignored) {}
-        try {
-            Intent web = new Intent(Intent.ACTION_VIEW, Uri.parse(
-                    "https://open.spotify.com/playlist/" + item.id));
-            web.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK);
-            startActivity(web);
-            toast("ブラウザでプレイリストを開きました"
-                    + "（Spotifyアプリが見つかりません）");
-        } catch (Exception e) {
-            toast("Spotifyを開けませんでした");
-        }
-    }
-
-    /** 設定画面の入力欄（ガラス風）。 */
-    private EditText settingsInput(String hint, String value, int inputType) {
-        EditText et = new EditText(this);
-        et.setHint(hint);
-        et.setText(value != null ? value : "");
-        et.setTextColor(Color.WHITE);
-        et.setHintTextColor(0x99FFFFFF);
-        et.setTextSize(15);
-        et.setSingleLine(true);
-        et.setInputType(inputType);
-        et.setPadding(dp(14), dp(10), dp(14), dp(10));
-        GradientDrawable bg = new GradientDrawable(
-                GradientDrawable.Orientation.TL_BR,
-                new int[]{0x26FFFFFF, 0x12FFFFFF});
-        bg.setCornerRadius(dp(14));
-        bg.setStroke(Math.max(1, dp(1)), 0x40FFFFFF);
-        et.setBackground(bg);
-        et.setMinHeight(dp(50));
-        return et;
-    }
-
-    private LiquidTextButton settingsButton(String label, boolean selected,
-                                            View.OnClickListener l) {
-        LiquidTextButton b = new LiquidTextButton(this);
-        b.setText(label);
-        b.setTextSize(15);
-        b.setAllCaps(false);
-        b.setTextColor(Color.WHITE);
-        styleLiquid(b, selected);
-        b.setOnClickListener(l);
-        LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(
-                LinearLayout.LayoutParams.MATCH_PARENT, dp(48));
-        lp.setMargins(0, dp(8), 0, 0);
-        b.setLayoutParams(lp);
-        return b;
-    }
-
-    /** 設定: Spotifyプレイリスト（保存リスト＋任意のWeb API連携）。 */
-    private void addSpotifySettings(LinearLayout parent) {
-        parent.addView(sectionLabel("Spotifyプレイリスト"));
-        TextView note = tv("上部の「リスト」からカバー画面でも"
-                + "プレイリストを選んで再生できます。登録なしでも、"
-                + "SpotifyのプレイリストURLを貼って保存すれば使えます。",
-                11, 0xCCFFFFFF, false);
-        note.setGravity(Gravity.LEFT);
-        parent.addView(note);
-
-        EditText nameInput = settingsInput("名前（例: お気に入り）", "",
-                InputType.TYPE_CLASS_TEXT);
-        LinearLayout.LayoutParams nLp = new LinearLayout.LayoutParams(
-                LinearLayout.LayoutParams.MATCH_PARENT,
-                LinearLayout.LayoutParams.WRAP_CONTENT);
-        nLp.setMargins(0, dp(8), 0, 0);
-        parent.addView(nameInput, nLp);
-        EditText urlInput = settingsInput(
-                "プレイリストURL / URIを貼る", "",
-                InputType.TYPE_CLASS_TEXT | InputType.TYPE_TEXT_VARIATION_URI);
-        LinearLayout.LayoutParams uLp = new LinearLayout.LayoutParams(
-                LinearLayout.LayoutParams.MATCH_PARENT,
-                LinearLayout.LayoutParams.WRAP_CONTENT);
-        uLp.setMargins(0, dp(8), 0, 0);
-        parent.addView(urlInput, uLp);
-        parent.addView(settingsButton("プレイリストを保存", true, v -> {
-            String id = SpotifyPlaylists.parsePlaylistId(
-                    urlInput.getText().toString());
-            if (id == null) {
-                toast("プレイリストのURL/URIを確認してください"
-                        + "（open.spotify.com/playlist/… の形）");
-                return;
-            }
-            String name = nameInput.getText().toString().trim();
-            SpotifyPlaylists.addManual(this,
-                    name.isEmpty() ? "プレイリスト" : name, id);
-            toast("保存しました。「リスト」から再生できます");
-            rebuildSettingsKeepingScroll();
-        }));
-
-        for (SpotifyPlaylists.Item item
-                : SpotifyPlaylists.manualItems(this)) {
-            LinearLayout row = new LinearLayout(this);
-            row.setOrientation(LinearLayout.HORIZONTAL);
-            row.setGravity(Gravity.CENTER_VERTICAL);
-            row.setPadding(dp(4), dp(4), 0, dp(4));
-            TextView label = tv(item.name, 14, 0xE6FFFFFF, false);
-            label.setGravity(Gravity.LEFT | Gravity.CENTER_VERTICAL);
-            label.setSingleLine(true);
-            label.setEllipsize(TextUtils.TruncateAt.END);
-            row.addView(label, new LinearLayout.LayoutParams(0,
-                    LinearLayout.LayoutParams.WRAP_CONTENT, 1f));
-            LiquidTextButton del = new LiquidTextButton(this);
-            del.setText("削除");
-            del.setTextSize(13);
-            del.setAllCaps(false);
-            del.setMinWidth(0); del.setMinimumWidth(0);
-            del.setMinHeight(0); del.setMinimumHeight(0);
-            del.setPadding(0, 0, 0, 0);
-            del.setTextColor(Color.WHITE);
-            styleLiquid(del, false);
-            del.setContentDescription(item.name + "を削除");
-            del.setOnClickListener(v -> {
-                SpotifyPlaylists.removeManual(this, item.id);
-                rebuildSettingsKeepingScroll();
-            });
-            row.addView(del, new LinearLayout.LayoutParams(dp(64), dp(40)));
-            parent.addView(row);
-        }
-
-        parent.addView(settingsButton("プレイリスト一覧を開く", false, v -> {
-            if (sheet.getVisibility() == View.VISIBLE) toggleSheet();
-            handler.postDelayed(this::togglePlaylistSheet, 120L);
-        }));
-
-        TextView apiHead = tv("Spotify連携（任意・Web API）",
-                13, 0xE6FFFFFF, true);
-        apiHead.setGravity(Gravity.LEFT);
-        LinearLayout.LayoutParams ahLp = new LinearLayout.LayoutParams(
-                LinearLayout.LayoutParams.MATCH_PARENT,
-                LinearLayout.LayoutParams.WRAP_CONTENT);
-        ahLp.setMargins(0, dp(16), 0, dp(6));
-        parent.addView(apiHead, ahLp);
-        TextView apiNote = tv("連携すると自分のプレイリスト一覧"
-                + "（画像・曲数付き）が「リスト」に出て、そのまま再生できます。"
-                + "連携には自分でSpotifyの開発者登録が必要です（自己責任）:\n"
-                + "1. developer.spotify.com/dashboard でアプリを作成\n"
-                + "2. Redirect URIに flipmusicjp://spotify-callback を登録\n"
-                + "3. Web APIにチェックして保存\n"
-                + "4. Client IDを下に貼って「Spotifyと連携」\n"
-                + "Client Secretは不要です（入力しないでください）。"
-                + "再生にはSpotify Premiumと、再生先デバイス"
-                + "（Spotifyアプリを開いておく等）が必要です。"
-                + "開発モードのアプリは、所有者にPremiumが必要で、"
-                + "使えるのは許可リストに入れた最大5人までです。"
-                + "トークンはこの端末の中だけに保存されます。",
-                11, 0xCCFFFFFF, false);
-        apiNote.setGravity(Gravity.LEFT);
-        parent.addView(apiNote);
-
-        EditText clientInput = settingsInput("Client IDを貼る",
-                SpotifyPlaylists.clientId(this),
-                InputType.TYPE_CLASS_TEXT
-                        | InputType.TYPE_TEXT_FLAG_NO_SUGGESTIONS);
-        LinearLayout.LayoutParams cLp = new LinearLayout.LayoutParams(
-                LinearLayout.LayoutParams.MATCH_PARENT,
-                LinearLayout.LayoutParams.WRAP_CONTENT);
-        cLp.setMargins(0, dp(8), 0, 0);
-        parent.addView(clientInput, cLp);
-
-        boolean linked = SpotifyPlaylists.isLinked(this);
-        TextView linkState = tv(linked
-                        ? "現在の状態: Spotify連携中 ✓"
-                        : "現在の状態: 未連携（保存リストだけでも使えます）",
-                13, 0xE6FFFFFF, true);
-        linkState.setGravity(Gravity.LEFT);
-        LinearLayout.LayoutParams lsLp = new LinearLayout.LayoutParams(
-                LinearLayout.LayoutParams.MATCH_PARENT,
-                LinearLayout.LayoutParams.WRAP_CONTENT);
-        lsLp.setMargins(0, dp(10), 0, 0);
-        parent.addView(linkState, lsLp);
-
-        parent.addView(settingsButton(
-                linked ? "Spotifyと再連携する" : "Spotifyと連携", true, v -> {
-            String clientId = clientInput.getText().toString().trim();
-            if (!clientId.matches("[A-Za-z0-9_-]{10,64}")) {
-                toast("Client IDを確認してください");
-                return;
-            }
-            SpotifyPlaylists.setClientId(this, clientId);
-            try {
-                String url = SpotifyPlaylists.buildAuthUrl(this, clientId);
-                Intent i = new Intent(Intent.ACTION_VIEW, Uri.parse(url));
-                startActivity(i);
-                toast("ブラウザでSpotifyの許可をしてください");
-            } catch (Exception e) {
-                toast("連携を開始できませんでした");
-            }
-        }));
-        if (linked) {
-            parent.addView(settingsButton("連携を解除する", false, v -> {
-                SpotifyPlaylists.unlink(this);
-                apiPlaylists = new java.util.ArrayList<>();
-                apiPlaylistsError = "";
-                toast("Spotify連携を解除しました（トークンを削除）");
-                rebuildSettingsKeepingScroll();
-            }));
-        }
     }
 
     private TextView sectionLabel(String s) {
@@ -3512,9 +2750,6 @@ public class MainActivity extends Activity {
         repeatNote.setGravity(Gravity.LEFT);
         sheetContent.addView(repeatNote);
 
-        // Spotifyプレイリスト（保存リスト＋任意連携）
-        addSpotifySettings(sheetContent);
-
         // 再生履歴（端末内のみ）
         sheetContent.addView(sectionLabel("最近聴いた曲"));
         addHistoryViews(sheetContent);
@@ -3927,26 +3162,6 @@ public class MainActivity extends Activity {
         resetAodIdleTimer();
         refreshUpdateBadge();
         maybeAutoCheckUpdate();
-        // Spotify連携コールバックから戻ってきたら結果を表示し直す
-        if (getIntent() != null
-                && getIntent().hasExtra("spotify_msg")) {
-            String msg = getIntent().getStringExtra("spotify_msg");
-            getIntent().removeExtra("spotify_msg");
-            if (msg != null) toast(msg);
-            if (sheet != null && sheet.getVisibility() == View.VISIBLE) {
-                rebuildSettingsKeepingScroll();
-            }
-            if (SpotifyPlaylists.isLinked(this)) {
-                handler.postDelayed(() -> {
-                    if (playlistSheet == null
-                            || playlistSheet.getVisibility() != View.VISIBLE) {
-                        togglePlaylistSheet();
-                    } else {
-                        refreshApiPlaylists(false);
-                    }
-                }, 250L);
-            }
-        }
         // 「不明なアプリのインストール」許可から戻ってきたら続きを実行
         if (pendingInstallFile != null && canInstallPackages()) {
             File f = pendingInstallFile;
@@ -3981,11 +3196,6 @@ public class MainActivity extends Activity {
     @Override public void onBackPressed() {
         if (modeOverlay != null && modeOverlay.getVisibility() == View.VISIBLE) {
             return; // 初回機種モード選択は選んでから進む
-        }
-        if (playlistSheet != null
-                && playlistSheet.getVisibility() == View.VISIBLE) {
-            togglePlaylistSheet();
-            return;
         }
         if (sheet != null && sheet.getVisibility() == View.VISIBLE) {
             toggleSheet();
