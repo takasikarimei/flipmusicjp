@@ -158,6 +158,20 @@ final class Prefs {
     static boolean vizReal(Context c) { return getBool(c, "viz_real", false); }
     static void setVizReal(Context c, boolean v) { putBool(c, "viz_real", v); }
 
+    /** ビジュアライザーの音源（v5.2.2）: 0=シミュレーション
+     *  1=実音声（マイク権限） 2=Shizuku経由（マイク権限不要）。
+     *  未保存の既存ユーザーは旧viz_real設定から引き継ぐ。 */
+    static int vizSource(Context c) {
+        int v = getInt(c, "viz_source", -1);
+        if (v < 0) return vizReal(c) ? 1 : 0;
+        return Math.max(0, Math.min(2, v));
+    }
+    static void setVizSource(Context c, int v) {
+        int clamped = Math.max(0, Math.min(2, v));
+        putInt(c, "viz_source", clamped);
+        setVizReal(c, clamped == 1);
+    }
+
     // ---- v5.0 追加 ----
     /** ジェスチャー操作（ジャケット面スワイプ等。既定ON）。 */
     static boolean gestures(Context c) { return getBool(c, "gestures", true); }

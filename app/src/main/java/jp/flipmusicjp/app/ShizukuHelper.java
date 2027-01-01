@@ -191,14 +191,16 @@ final class ShizukuHelper {
         }
     }
 
-    /** シェル権限で固定コマンドを実行する（未許可なら失敗メッセージ）。 */
-    private static void exec(Context c, String command, Callback cb) {
+    interface ServiceCallback { void onService(IShellService service); }
+
+    /** UserServiceへ接続する（接続済みなら即時）。未許可ならnullを渡す。 */
+    private static void ensureService(Context c, ServiceCallback cb) {
         if (!isGranted(c)) {
-            cb.onResult("Shizukuが未許可のため実行できません");
+            cb.onService(null);
             return;
         }
         if (shellService != null) {
-            runExec(command, cb);
+            cb.onService(shellService);
             return;
         }
         try {
@@ -208,12 +210,12 @@ final class ShizukuHelper {
                     .daemon(false)
                     .processNameSuffix("shell")
                     .debuggable(false)
-                    .version(1);
+                    .version(2);
             connection = new ServiceConnection() {
                 @Override public void onServiceConnected(
                         ComponentName name, IBinder service) {
                     shellService = IShellService.Stub.asInterface(service);
-                    runExec(command, cb);
+                    cb.onService(shellService);
                 }
 
                 @Override public void onServiceDisconnected(ComponentName name) {
@@ -222,10 +224,56 @@ final class ShizukuHelper {
             };
             Shizuku.bindUserService(args, connection);
         } catch (Exception e) {
-            cb.onResult("Shizukuサービスに接続できませんでした: "
-                    + e.getClass().getSimpleName()
-                    + (e.getMessage() != null ? " " + e.getMessage() : ""));
+            cb.onService(null);
         }
+    }
+
+    /** シェル権限で固定コマンドを実行する（未許可なら失敗メッセージ）。 */
+    private static void exec(Context c, String command, Callback cb) {
+        if (!isGranted(c)) {
+            cb.onResult("Shizukuが未許可のため実行できません");
+            return;
+        }
+        ensureService(c, service -> {
+            if (service == null) {
+                cb.onResult("Shizukuサービスに接続できませんでした");
+                return;
+            }
+            runExec(command, cb);
+        });
+    }
+
+    /**
+     * Shizuku経由ビジュアライザー開始。シェルuidプロセス側で
+     * Visualizer(0)を動かすため、アプリにマイク権限は要らない。
+     * 結果はCallbackへ "ok" またはエラー文を渡す。
+     */
+    static void startVisualizer(Context c, IVizCallback vizCallback,
+            Callback cb) {
+        ensureService(c, service -> {
+            if (service == null) {
+                cb.onResult("Shizukuが未許可のため開始できません");
+                return;
+            }
+            new Thread(() -> {
+                String result;
+                try {
+                    result = service.startVisualizer(vizCallback);
+                } catch (Exception e) {
+                    shellService = null;
+                    result = "error: " + e.getMessage();
+                }
+                cb.onResult(result);
+            }).start();
+        });
+    }
+
+    static void stopVisualizer() {
+        IShellService s = shellService;
+        if (s == null) return;
+        new Thread(() -> {
+            try { s.stopVisualizer(); } catch (Exception ignored) {}
+        }).start();
     }
 
     private static void runExec(String command, Callback cb) {
@@ -279,12 +327,16 @@ final class ShizukuHelper {
 
     /**
      * セットアップに必要な権限をシェル権限でまとめて付与する。
-     * 通知アクセス／他アプリ上表示／バッテリー最適化除外／
+     * マイク（実音声ビジュアライザー用）／通知アクセス／他アプリ上表示／
+     * バッテリー最適化除外／
      * 不明なアプリのインストール。すべて自パッケージ向け固定コマンド。
      */
     static void grantSetupPermissions(Context c, Callback cb) {
         String pkg = "jp.flipmusicjp.app";
-        String cmd = "cmd notification allow_listener "
+        String cmd = "pm grant " + pkg
+                + " android.permission.RECORD_AUDIO; "
+                + "appops set " + pkg + " RECORD_AUDIO allow; "
+                + "cmd notification allow_listener "
                 + pkg + "/.MediaListener; "
                 + "appops set " + pkg + " SYSTEM_ALERT_WINDOW allow; "
                 + "appops set " + pkg + " REQUEST_INSTALL_PACKAGES allow; "

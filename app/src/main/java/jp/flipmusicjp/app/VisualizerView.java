@@ -18,7 +18,9 @@ import java.util.Random;
  *
  * 実音声モード: android.media.audiofx.Visualizer を全体出力ミックス
  * （セッション0）に付けてFFTを取り、対数間隔の帯域レベルに変換する。
- * RECORD_AUDIO 権限が必要（録音・保存はしない。出力の可視化のみ）。
+ * 通常はRECORD_AUDIO権限が必要だが、Shizuku経由モードではシェルuidの
+ * UserService側でVisualizerを動かすためアプリにマイク権限は要らない
+ * （録音・保存はしない。出力の可視化のみ）。
  * 権限が無い／初期化に失敗／無音データしか来ない端末では、
  * 再生状態に連動するシミュレーション表示に自動で落とす。
  * シミュレーションは実際の音声解析ではない（設定・READMEに明記）。
@@ -63,6 +65,11 @@ final class VisualizerView extends View {
     // 実音声（Visualizer）
     private Visualizer visualizer;
     private boolean realWanted = false;
+    private boolean shizukuWanted = false;
+    private boolean shizukuActive = false;
+    private boolean shizukuStarting = false;
+    private int shizukuGen = 0;
+    private String shizukuError = null;
     private boolean realActive = false;
     private long lastRealDataMs = 0L;
     private long lastNonSilentMs = 0L;
@@ -108,7 +115,7 @@ final class VisualizerView extends View {
         enabled = v;
         updateLoop();
         if (!v) releaseVisualizer();
-        else if (realWanted) startVisualizer();
+        else startWanted();
     }
 
     /** バーの表示/非表示（グロー単体スタイルでは隠すがループは継続）。 */
@@ -122,9 +129,70 @@ final class VisualizerView extends View {
     /** 実音声モード希望（権限許可済みのときだけ実際に付く）。 */
     void setRealWanted(boolean v) {
         realWanted = v;
+        if (v) shizukuWanted = false;
         if (v && enabled) startVisualizer();
-        else releaseVisualizer();
+        else if (!shizukuWanted) releaseVisualizer();
         updateLoop();
+    }
+
+    /**
+     * Shizuku経由モード希望。シェルuidプロセス側でVisualizerを動かすため
+     * アプリにマイク権限は要らない。未許可・失敗時はシミュレーションへ。
+     */
+    void setShizukuWanted(boolean v) {
+        shizukuWanted = v;
+        if (v) realWanted = false;
+        if (v && enabled && !dimmed) startShizukuVisualizer();
+        else if (!realWanted) releaseVisualizer();
+        updateLoop();
+    }
+
+    private void startWanted() {
+        if (dimmed) return;
+        if (shizukuWanted) startShizukuVisualizer();
+        else if (realWanted) startVisualizer();
+    }
+
+    boolean isShizukuActive() {
+        return shizukuActive
+                && SystemClock.elapsedRealtime() - lastNonSilentMs < 4000;
+    }
+
+    String shizukuError() { return shizukuError; }
+
+    private final IVizCallback vizCallback = new IVizCallback.Stub() {
+        @Override public void onFft(byte[] fft) { onFftData(fft); }
+        @Override public void onError(String message) {
+            shizukuError = message;
+            shizukuActive = false;
+        }
+    };
+
+    private void startShizukuVisualizer() {
+        if (shizukuActive || shizukuStarting || dimmed) return;
+        shizukuStarting = true;
+        final int gen = ++shizukuGen;
+        // ローカルVisualizerが付いていたら外す（マイク表示を出さない）
+        if (visualizer != null) releaseVisualizer();
+        shizukuError = null;
+        ShizukuHelper.startVisualizer(getContext(), vizCallback, result -> {
+            shizukuStarting = false;
+            if (gen != shizukuGen) {
+                // 開始待ちの間に止められた。サービス側も止める
+                ShizukuHelper.stopVisualizer();
+                return;
+            }
+            if ("ok".equals(result)) {
+                shizukuActive = true;
+                realActive = true;
+                long now = SystemClock.elapsedRealtime();
+                lastRealDataMs = now;
+                lastNonSilentMs = now; // 判定の猶予
+            } else {
+                shizukuActive = false;
+                shizukuError = result;
+            }
+        });
     }
 
     /** 今、実音声データで動いているか（設定表示用）。 */
@@ -149,8 +217,8 @@ final class VisualizerView extends View {
             overall = 0f;
             if (levelListener != null) levelListener.onLevel(0f);
             invalidate();
-        } else if (enabled && realWanted) {
-            startVisualizer();
+        } else if (enabled) {
+            startWanted();
         }
         updateLoop();
     }
@@ -168,7 +236,7 @@ final class VisualizerView extends View {
 
     /** 復帰時（onResume）に呼ぶ。 */
     void resume() {
-        if (enabled && realWanted) startVisualizer();
+        if (enabled) startWanted();
         updateLoop();
     }
 
@@ -205,7 +273,7 @@ final class VisualizerView extends View {
                         byte[] waveform, int samplingRate) {}
                 @Override public void onFftDataCapture(Visualizer vis,
                         byte[] fft, int samplingRate) {
-                    onFft(fft);
+                    onFftData(fft);
                 }
             }, rate, false, true);
             if (rc != Visualizer.SUCCESS
@@ -227,6 +295,10 @@ final class VisualizerView extends View {
     }
 
     private void releaseVisualizer() {
+        shizukuGen++;
+        shizukuStarting = false;
+        if (shizukuActive) ShizukuHelper.stopVisualizer();
+        shizukuActive = false;
         if (visualizer != null) {
             try { visualizer.setEnabled(false); } catch (Exception ignored) {}
             try { visualizer.release(); } catch (Exception ignored) {}
@@ -236,7 +308,7 @@ final class VisualizerView extends View {
     }
 
     /** FFT（実部/虚部のペア）を対数帯域のレベルへ。 */
-    private void onFft(byte[] fft) {
+    private void onFftData(byte[] fft) {
         if (fft == null || fft.length < 8) return;
         int n = fft.length / 2;
         float[] mag = new float[n];

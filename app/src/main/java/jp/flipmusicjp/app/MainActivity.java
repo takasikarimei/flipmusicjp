@@ -365,6 +365,7 @@ public class MainActivity extends Activity {
         // Shizukuのbinder受信・許可結果を監視し、設定表示を即時更新
         ShizukuHelper.init(msg -> runOnUiThread(() -> {
             if (msg != null) toast(msg);
+            applyAppearance();
             if (sheet != null && sheet.getVisibility() == View.VISIBLE) {
                 rebuildSettingsKeepingScroll();
             }
@@ -1047,7 +1048,10 @@ public class MainActivity extends Activity {
             island.setVisibility(Prefs.islandMode(this) == 0 || aodDimmed
                     ? View.GONE : View.VISIBLE);
         }
-        visualizer.setRealWanted(vizOn && Prefs.vizReal(this)
+        int vizSource = Prefs.vizSource(this);
+        visualizer.setShizukuWanted(vizOn && vizSource == 2
+                && ShizukuHelper.isGranted(this));
+        visualizer.setRealWanted(vizOn && vizSource == 1
                 && hasRecordPermission());
         if (!vizOn || vizStyle == 0 || compactMode) playBtn.setGlowLevel(0f);
         LinearLayout.LayoutParams vizLp =
@@ -2065,16 +2069,33 @@ public class MainActivity extends Activity {
                     applyAppearance();
                     rebuildSettingsKeepingScroll();
                 });
-        addToggle(sheetContent, "実音声に反応させる（マイク権限が必要）",
-                Prefs.vizReal(this) && hasRecordPermission(),
-                this::onVizRealToggled);
-        TextView vizNote = tv(visualizer.isRealActive()
-                ? "現在: 実音声の波形で動いています（録音・保存はしません）。"
-                : "現在: 再生状態に連動するシミュレーション表示です"
-                        + "（実際の音声解析ではありません）。"
-                        + "実音声モードでも、端末によっては波形が取れず"
-                        + "シミュレーションになることがあります。",
-                11, 0x80FFFFFF, false);
+        sheetContent.addView(tv("音の取り方", 13, 0xE6FFFFFF, false));
+        addChips(sheetContent,
+                new String[]{"シミュレーション", "実音声（マイク）",
+                        "Shizuku（マイク不要）"},
+                Prefs.vizSource(this), this::onVizSourceSelected);
+        String vizState;
+        if (visualizer.isShizukuActive()) {
+            vizState = "現在: Shizuku経由の実音声で動いています"
+                    + "（アプリにマイク権限は不要、録音・保存はしません）。";
+        } else if (visualizer.isRealActive()) {
+            vizState = "現在: 実音声の波形で動いています（録音・保存はしません）。";
+        } else if (Prefs.vizSource(this) == 2
+                && !ShizukuHelper.isGranted(this)) {
+            vizState = "現在: Shizukuが未許可のためシミュレーション表示です。"
+                    + "下の「Shizuku連携」で許可すると、マイク権限なしで"
+                    + "実音声に反応します。";
+        } else if (Prefs.vizSource(this) == 2
+                && visualizer.shizukuError() != null) {
+            vizState = "現在: Shizuku経由で波形が取れずシミュレーション表示です"
+                    + "（" + visualizer.shizukuError() + "）。";
+        } else {
+            vizState = "現在: 再生状態に連動するシミュレーション表示です"
+                    + "（実際の音声解析ではありません）。"
+                    + "実音声モードでも、端末によっては波形が取れず"
+                    + "シミュレーションになることがあります。";
+        }
+        TextView vizNote = tv(vizState, 11, 0x80FFFFFF, false);
         vizNote.setGravity(Gravity.LEFT);
         sheetContent.addView(vizNote);
 
@@ -2914,18 +2935,53 @@ public class MainActivity extends Activity {
                 == android.content.pm.PackageManager.PERMISSION_GRANTED;
     }
 
-    /** 実音声モードON時だけ、理由を説明してから権限を要求する。 */
-    private void onVizRealToggled(boolean checked) {
-        if (!checked) {
-            Prefs.setVizReal(this, false);
+    /** 音の取り方: 0=シミュレーション 1=実音声（マイク） 2=Shizuku経由。 */
+    private void onVizSourceSelected(int idx) {
+        if (idx == 0) {
+            Prefs.setVizSource(this, 0);
             applyAppearance();
             rebuildSettingsKeepingScroll();
             return;
         }
+        if (idx == 2) {
+            if (ShizukuHelper.isGranted(this)) {
+                Prefs.setVizSource(this, 2);
+                toast("Shizuku経由で実音声に反応します（マイク権限は不要）");
+                applyAppearance();
+                rebuildSettingsKeepingScroll();
+            } else {
+                // まずShizukuの許可を求め、許可されたらこのモードにする
+                ShizukuHelper.requestPermission(this, msg ->
+                        runOnUiThread(() -> {
+                            if (ShizukuHelper.isGranted(this)) {
+                                Prefs.setVizSource(this, 2);
+                            }
+                            toast(msg);
+                            applyAppearance();
+                            rebuildSettingsKeepingScroll();
+                        }));
+            }
+            return;
+        }
+        // 実音声（マイク）: Shizuku許可済みなら権限を自動付与して済ませる
         if (hasRecordPermission()) {
-            Prefs.setVizReal(this, true);
+            Prefs.setVizSource(this, 1);
             applyAppearance();
             rebuildSettingsKeepingScroll();
+            return;
+        }
+        if (ShizukuHelper.isGranted(this)) {
+            ShizukuHelper.grantSetupPermissions(this, msg ->
+                    runOnUiThread(() -> {
+                        if (hasRecordPermission()) {
+                            Prefs.setVizSource(this, 1);
+                            toast("Shizukuでマイク権限を付与しました");
+                        } else {
+                            toast("権限付与に失敗しました: " + msg);
+                        }
+                        applyAppearance();
+                        rebuildSettingsKeepingScroll();
+                    }));
             return;
         }
         new AlertDialog.Builder(this)
@@ -2955,7 +3011,7 @@ public class MainActivity extends Activity {
             boolean granted = grantResults.length > 0
                     && grantResults[0]
                             == android.content.pm.PackageManager.PERMISSION_GRANTED;
-            Prefs.setVizReal(this, granted);
+            Prefs.setVizSource(this, granted ? 1 : 0);
             toast(granted ? "実音声に反応します"
                     : "許可されなかったためシミュレーション表示にします");
             applyAppearance();
