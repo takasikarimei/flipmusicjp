@@ -391,13 +391,18 @@ final class VisualizerView extends View {
         float padX = 12 * dp;
         float trackW = w - padX * 2;
         float step = trackW / BANDS;
-        float barW = Math.min(3.2f * dp, step * 0.52f);
+        float barW = Math.min(4.6f * dp, step * 0.68f);
         float baseY = h - 2 * dp;
         float maxH = h - 6 * dp;
+        // 背景ジャケットと分離する暗い下敷き（コントラスト確保）
+        paint.setShader(null);
+        paint.setColor(0x40000000);
+        rect.set(padX - 6 * dp, 1 * dp, w - padX + 6 * dp, h - 1 * dp);
+        canvas.drawRoundRect(rect, 10 * dp, 10 * dp, paint);
         // 下が濃く上が淡いアクセントのグラデーション
         paint.setShader(new LinearGradient(0, baseY - maxH, 0, baseY,
-                Appearance.withAlpha(accent, 235),
-                Appearance.withAlpha(accent, 90),
+                Appearance.withAlpha(accent, 255),
+                Appearance.withAlpha(accent, 150),
                 android.graphics.Shader.TileMode.CLAMP));
         for (int i = 0; i < BANDS; i++) {
             float cx = padX + step * (i + 0.5f);
@@ -407,15 +412,16 @@ final class VisualizerView extends View {
         }
         paint.setShader(null);
         // ピークキャップ（バーより少し上に残ってゆっくり落ちる）
-        paint.setColor(Appearance.withAlpha(accent, 200));
+        paint.setColor(Appearance.withAlpha(
+                    Appearance.mix(accent, 0xFFFFFFFF, 0.45f), 235));
         for (int i = 0; i < BANDS; i++) {
             float cx = padX + step * (i + 0.5f);
             float py = baseY - Math.max(2.2f * dp, peaks[i] * maxH);
-            rect.set(cx - barW / 2, py - 1.6f * dp, cx + barW / 2, py);
+            rect.set(cx - barW / 2, py - 2.2f * dp, cx + barW / 2, py);
             canvas.drawRoundRect(rect, barW / 2, barW / 2, paint);
         }
         // ベースライン（静かなときも居場所が分かる細い線）
-        paint.setColor(0x2EFFFFFF);
+        paint.setColor(0x59FFFFFF);
         rect.set(padX, baseY - 0.7f * dp, padX + trackW, baseY + 0.7f * dp);
         canvas.drawRoundRect(rect, dp, dp, paint);
     }
@@ -428,12 +434,12 @@ final class VisualizerView extends View {
         paint.setShader(null);
         paint.setStyle(Paint.Style.STROKE);
         paint.setStrokeCap(Paint.Cap.ROUND);
-        paint.setStrokeWidth(2.6f * dp);
+        paint.setStrokeWidth(3.6f * dp);
         for (int i = 0; i < BANDS; i++) {
             double ang = Math.PI * 2 * i / BANDS - Math.PI / 2;
             float len = 2.5f * dp + levels[i] * maxLen;
             paint.setColor(Appearance.withAlpha(accent,
-                    110 + (int) (130 * levels[i])));
+                    150 + (int) (105 * levels[i])));
             canvas.drawLine(
                     cx + (float) Math.cos(ang) * baseR,
                     cy + (float) Math.sin(ang) * baseR,

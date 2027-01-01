@@ -80,6 +80,7 @@ import java.util.Locale;
  */
 public class MainActivity extends Activity {
     static final String EXTRA_AUTO_SHOW = "auto_show";
+    static final String EXTRA_FROM_ISLAND = "from_island";
     static final String EXTRA_AOD_WAKE = "aod_wake";
     private static volatile boolean foreground = false;
     private static volatile boolean settingsOpen = false;
@@ -967,7 +968,7 @@ public class MainActivity extends Activity {
         confirm.setText("このモードで始める");
         confirm.setTextSize(small ? 14 : 16);
         confirm.setAllCaps(false);
-        confirm.setTextColor(Appearance.onColor(accent));
+        confirm.setTextColor(Color.WHITE);
         confirm.setLiquidStyle(Prefs.btnStyle(this), glassBackdrop, accent, true);
         confirm.setOnClickListener(v -> {
             Prefs.setDeviceMode(this, modeSelection);
@@ -1014,7 +1015,7 @@ public class MainActivity extends Activity {
             plusBtn.setStyle(accent, shape, false, glassStyle, glassBackdrop);
         }
         if (actionBtn != null) {
-            actionBtn.setTextColor(Appearance.onColor(accent));
+            actionBtn.setTextColor(Color.WHITE);
             actionBtn.setLiquidStyle(glassStyle, glassBackdrop, accent, true);
         }
         if (transportRow != null) {
@@ -1128,8 +1129,10 @@ public class MainActivity extends Activity {
                     && sheet.getVisibility() == View.VISIBLE;
             boolean hideOnCover = Prefs.islandHideOnCover(this)
                     && isCoverScreen() && !islandPreviewing;
+            boolean hideInApp = Prefs.islandHideInApp(this)
+                    && !islandPreviewing;
             island.setVisibility(Prefs.islandMode(this) == 0 || aodDimmed
-                    || hideOnCover
+                    || hideOnCover || hideInApp
                     || (sheetOpen && !islandPreviewing)
                     ? View.GONE : View.VISIBLE);
         }
@@ -1143,7 +1146,7 @@ public class MainActivity extends Activity {
                 (LinearLayout.LayoutParams) visualizer.getLayoutParams();
         if (vizLp != null) {
             int vh = compactMode
-                    ? Math.max(dp(14), (int) (lastH * 0.09f)) : dp(34);
+                    ? Math.max(dp(14), (int) (lastH * 0.09f)) : dp(44);
             if (vizLp.height != vh) {
                 vizLp.height = vh;
                 visualizer.setLayoutParams(vizLp);
@@ -1210,8 +1213,8 @@ public class MainActivity extends Activity {
     /** ぼかし背景用: 縮小して引き伸ばす（フィルタ補間でぼける）。 */
     private Bitmap blurred(Bitmap src) {
         try {
-            int w = 128;
-            int h = Math.max(1, Math.round(128f * src.getHeight() / src.getWidth()));
+            int w = 256;
+            int h = Math.max(1, Math.round(256f * src.getHeight() / src.getWidth()));
             return Bitmap.createScaledBitmap(src, w, h, true);
         } catch (Exception e) {
             return src;
@@ -1222,11 +1225,11 @@ public class MainActivity extends Activity {
      * ガラス屈折素材を高解像度のまま軽くぼかす。
      * 従来は64pxへ縮小して320pxへ引き伸ばしていたため、実効解像度が
      * 画面全体で64pxしかなく、ボタン内が粗くぼやけて見えた。
-     * ここではジャケットの実解像度（上限1080px）を保ち、ボックスぼかし
+     * ここではジャケットの実解像度（上限1440px）を保ち、ボックスぼかし
      * 2回でガウス近似する。曲が変わったときだけ実行する。
      */
     private Bitmap glassArt(Bitmap src) {
-        int maxW = 1080;
+        int maxW = 1440;
         Bitmap base = src;
         if (src.getWidth() > maxW) {
             int h = Math.max(1, Math.round((float) maxW * src.getHeight()
@@ -1237,7 +1240,7 @@ public class MainActivity extends Activity {
         int[] px = new int[w * h];
         base.getPixels(px, 0, w, 0, 0, w, h);
         // ぼかしすぎると滲んで見えるため弱めに（透明感優先）
-        int radius = Math.max(1, Math.round(w / 360f));
+        int radius = Math.max(1, Math.round(w / 720f));
         boxBlur(px, w, h, radius);
         Bitmap out = Bitmap.createBitmap(w, h, Bitmap.Config.ARGB_8888);
         out.setPixels(px, 0, w, 0, 0, w, h);
@@ -1303,7 +1306,7 @@ public class MainActivity extends Activity {
         }
         if (glassArtSource == currentArt && glassBackdrop.blurredArt != null) return;
         try {
-            // 実解像度（上限1080px）のまま軽くぼかす。縮小→拡大だと
+            // 実解像度（上限1440px）のまま軽くぼかす。縮小→拡大だと
             // 実効解像度が落ちてボタン内が粗く見えるため使わない。
             // 曲が変わったときだけ作り直すキャッシュなので毎描画のコストは増えない
             int sw = 64;
@@ -1877,7 +1880,7 @@ public class MainActivity extends Activity {
     }
 
     private TextView sectionLabel(String s) {
-        TextView t = tv(s, 12, 0xB3FFFFFF, true);
+        TextView t = tv(s, 12, 0xE6FFFFFF, true);
         t.setGravity(Gravity.LEFT);
         t.setLetterSpacing(0.12f);
         LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(
@@ -1911,8 +1914,7 @@ public class MainActivity extends Activity {
             chip.setPadding(dp(2), dp(8), dp(2), dp(8));
             chip.setSingleLine(true);
             int accent = Appearance.accent(this);
-            chip.setTextColor(sel
-                    ? Appearance.onColor(accent) : 0xB3FFFFFF);
+            chip.setTextColor(sel ? Color.WHITE : 0xE6FFFFFF);
             chip.setContentDescription(labels[i]
                     + (sel ? "（選択中）" : ""));
             styleLiquid(chip, sel);
@@ -1946,7 +1948,7 @@ public class MainActivity extends Activity {
         // つまみはガラス球風、トラックは溝（リキッド素材に統一）
         GradientDrawable thumb = new GradientDrawable(
                 GradientDrawable.Orientation.TL_BR,
-                new int[]{0xFFFFFFFF, 0xD9FFFFFF, 0x99FFFFFF});
+                new int[]{0xFFFFFFFF, 0xD9FFFFFF, 0xBFFFFFFF});
         thumb.setShape(GradientDrawable.OVAL);
         thumb.setStroke(Math.max(1, dp(1)), 0x59FFFFFF);
         sw.setThumbDrawable(thumb);
@@ -1986,7 +1988,7 @@ public class MainActivity extends Activity {
         t.setGravity(Gravity.LEFT | Gravity.CENTER_VERTICAL);
         head.addView(t, new LinearLayout.LayoutParams(0,
                 LinearLayout.LayoutParams.WRAP_CONTENT, 1f));
-        TextView val = tv(value + unit, 13, 0xB3FFFFFF, false);
+        TextView val = tv(value + unit, 13, 0xE6FFFFFF, false);
         val.setGravity(Gravity.RIGHT | Gravity.CENTER_VERTICAL);
         head.addView(val);
         parent.addView(head);
@@ -2030,7 +2032,7 @@ public class MainActivity extends Activity {
         }
         if (entries.isEmpty()) {
             TextView none = tv("まだ履歴がありません。曲を再生するとここに残ります。",
-                    12, 0xA6FFFFFF, false);
+                    12, 0xCCFFFFFF, false);
             none.setGravity(Gravity.LEFT);
             parent.addView(none);
             return;
@@ -2059,7 +2061,7 @@ public class MainActivity extends Activity {
         java.util.Collections.sort(sorted,
                 (a, b) -> Integer.compare(b.getValue(), a.getValue()));
         if (!sorted.isEmpty() && sorted.get(0).getValue() >= 2) {
-            TextView head = tv("よく聴く曲", 12, 0x99FFFFFF, true);
+            TextView head = tv("よく聴く曲", 12, 0xBFFFFFFF, true);
             head.setGravity(Gravity.LEFT);
             head.setLetterSpacing(0.12f);
             LinearLayout.LayoutParams hLp = new LinearLayout.LayoutParams(
@@ -2096,7 +2098,7 @@ public class MainActivity extends Activity {
         cLp.setMargins(0, dp(8), 0, 0);
         parent.addView(clearBtn, cLp);
         TextView histNote = tv("履歴はこの端末の中だけに保存されます。",
-                11, 0xA6FFFFFF, false);
+                11, 0xCCFFFFFF, false);
         histNote.setGravity(Gravity.LEFT);
         parent.addView(histNote);
     }
@@ -2119,7 +2121,7 @@ public class MainActivity extends Activity {
                 });
         TextView modeNote = tv("Flip4以前は小さいカバー画面（1.9インチ）向けの"
                 + "コンパクトレイアウトになります。",
-                11, 0xA6FFFFFF, false);
+                11, 0xCCFFFFFF, false);
         modeNote.setGravity(Gravity.LEFT);
         sheetContent.addView(modeNote);
 
@@ -2155,7 +2157,8 @@ public class MainActivity extends Activity {
             dLp.gravity = Gravity.CENTER;
             cell.addView(dot, dLp);
             if (sel) {
-                TextView check = tv("✓", 16, Appearance.onColor(Appearance.ACCENTS[i]), true);
+                TextView check = tv("✓", 16, Color.WHITE, true);
+            check.setShadowLayer(dp(2), 0, dp(1), 0xB3000000);
                 cell.addView(check, new FrameLayout.LayoutParams(
                         FrameLayout.LayoutParams.MATCH_PARENT,
                         FrameLayout.LayoutParams.MATCH_PARENT));
@@ -2176,7 +2179,7 @@ public class MainActivity extends Activity {
                         ? "曲のジャケットから色を自動で合わせます（色味の薄いジャケットでは"
                                 + "手動色のまま）。下の色を選ぶと連動はOFFになります。"
                         : "テーマ既定に戻すにはテーマを選び直してください",
-                11, 0xA6FFFFFF, false);
+                11, 0xCCFFFFFF, false);
         accentNote.setGravity(Gravity.LEFT);
         sheetContent.addView(accentNote);
 
@@ -2196,7 +2199,7 @@ public class MainActivity extends Activity {
                 + "アップスケーリング＋シャープニングも行います）。"
                 + "元画像自体の解像度が低い場合は、処理しても"
                 + "本来無い細部までは復元できません。",
-                11, 0xA6FFFFFF, false);
+                11, 0xCCFFFFFF, false);
         artNote.setGravity(Gravity.LEFT);
         sheetContent.addView(artNote);
 
@@ -2211,7 +2214,7 @@ public class MainActivity extends Activity {
         TextView btnStyleNote = tv("リキッドは液体ガラス風の質感です。中心はほぼ等倍で、"
                 + "縁だけが強く屈折し、下地の明るさでガラスの色が反転します。"
                 + "進行バー・音量オーバーレイ・設定シートも同じ素材にそろいます。",
-                11, 0xA6FFFFFF, false);
+                11, 0xCCFFFFFF, false);
         btnStyleNote.setGravity(Gravity.LEFT);
         sheetContent.addView(btnStyleNote);
         sheetContent.addView(sectionLabel("ボタンの形"));
@@ -2294,7 +2297,7 @@ public class MainActivity extends Activity {
                     + "実音声モードでも、端末によっては波形が取れず"
                     + "シミュレーションになることがあります。";
         }
-        TextView vizNote = tv(vizState, 11, 0xA6FFFFFF, false);
+        TextView vizNote = tv(vizState, 11, 0xCCFFFFFF, false);
         vizNote.setGravity(Gravity.LEFT);
         sheetContent.addView(vizNote);
 
@@ -2307,7 +2310,7 @@ public class MainActivity extends Activity {
         TextView aodNote = tv("SamsungのAODそのものではありません（他社アプリはAODに出せないため）。"
                 + "この画面を表示中、無操作で暗くなり、焼き付き対策に表示位置が少しずつずれます。"
                 + "タッチで元に戻ります。電池消費は増えます。",
-                11, 0xA6FFFFFF, false);
+                11, 0xCCFFFFFF, false);
         aodNote.setGravity(Gravity.LEFT);
         sheetContent.addView(aodNote);
         addToggle(sheetContent, "Shizukuで常時オンを補助",
@@ -2348,7 +2351,7 @@ public class MainActivity extends Activity {
                 + "Samsung AODそのものにこのアプリを表示するものではなく、"
                 + "カバー画面のAODにも曲情報は出せません。復帰直後に電源で"
                 + "消すと10分間は復帰しません。電池消費は増えます。",
-                11, 0xA6FFFFFF, false);
+                11, 0xCCFFFFFF, false);
         aodShizukuNote.setGravity(Gravity.LEFT);
         sheetContent.addView(aodShizukuNote);
 
@@ -2375,7 +2378,7 @@ public class MainActivity extends Activity {
                                 + "分で再生を一時停止します。"
                         : "設定した時間が過ぎると再生を一時停止します"
                                 + "（画面を消していても動作します）。",
-                11, 0xA6FFFFFF, false);
+                11, 0xCCFFFFFF, false);
         sleepNote.setGravity(Gravity.LEFT);
         sheetContent.addView(sleepNote);
 
@@ -2386,7 +2389,7 @@ public class MainActivity extends Activity {
         });
         TextView gestureNote = tv("ジャケット面を左スワイプで次の曲、右スワイプで前の曲、"
                 + "上下スワイプで音量、ダブルタップで再生／一時停止。",
-                11, 0xA6FFFFFF, false);
+                11, 0xCCFFFFFF, false);
         gestureNote.setGravity(Gravity.LEFT);
         sheetContent.addView(gestureNote);
         addToggle(sheetContent, "触覚フィードバック", Prefs.haptics(this), c -> {
@@ -2406,7 +2409,7 @@ public class MainActivity extends Activity {
         shareBtn.setText("ナウプレを共有（カード画像）");
         shareBtn.setTextSize(15);
         shareBtn.setAllCaps(false);
-        shareBtn.setTextColor(Appearance.onColor(accent));
+        shareBtn.setTextColor(Color.WHITE);
         styleLiquid(shareBtn, true);
         shareBtn.setOnClickListener(v -> shareNowPlaying());
         LinearLayout.LayoutParams shLp = new LinearLayout.LayoutParams(
@@ -2424,7 +2427,7 @@ public class MainActivity extends Activity {
                 LinearLayout.LayoutParams.MATCH_PARENT, dp(46)));
         TextView repeatNote = tv("リピートは再生アプリ側が対応している場合のみ動作します。"
                 + "曲名の長押しでもナウプレを共有できます。",
-                11, 0xA6FFFFFF, false);
+                11, 0xCCFFFFFF, false);
         repeatNote.setGravity(Gravity.LEFT);
         sheetContent.addView(repeatNote);
 
@@ -2457,7 +2460,7 @@ public class MainActivity extends Activity {
                 + "操作できます。「常時表示」は他アプリの上にも出すため"
                 + "「他のアプリの上に表示」の許可が必要です（有効化したときだけ"
                 + "要求します）。カバー画面ではOne UIの制限で出ない場合があります。",
-                11, 0xA6FFFFFF, false);
+                11, 0xCCFFFFFF, false);
         islandNote.setGravity(Gravity.LEFT);
         sheetContent.addView(islandNote);
         addToggle(sheetContent, "サブディスプレイではアイランドを出さない",
@@ -2468,8 +2471,15 @@ public class MainActivity extends Activity {
                     toast(c ? "カバー画面ではアイランドを出しません"
                             : "カバー画面でもアイランドを出します");
                 });
+        addToggle(sheetContent, "アプリ内ではアイランドを出さない",
+                Prefs.islandHideInApp(this), c -> {
+                    Prefs.setIslandHideInApp(this, c);
+                    applyAppearance();
+                    toast(c ? "アプリ内ではアイランドを出しません"
+                            : "アプリ内でもアイランドを出します");
+                });
         TextView coverDiag = tv(Displays.diagnostics(this),
-                11, 0xA6FFFFFF, false);
+                11, 0xCCFFFFFF, false);
         coverDiag.setGravity(Gravity.LEFT);
         sheetContent.addView(coverDiag);
         // ステータスバーのメディアチップ（Now Bar）とアイランドの重なり対策
@@ -2524,7 +2534,7 @@ public class MainActivity extends Activity {
                 + "有効化し、無ければユーザー補助設定を開きます）。"
                 + "どちらも常時表示アイランド向けで、効き方は端末・One UIで"
                 + "変わる場合があります（実機未確認）。",
-                11, 0xA6FFFFFF, false);
+                11, 0xCCFFFFFF, false);
         overlapNote.setGravity(Gravity.LEFT);
         sheetContent.addView(overlapNote);
         // アイランド位置・サイズ調節（今の画面用に保存。動かすとプレビュー）
@@ -2558,7 +2568,7 @@ public class MainActivity extends Activity {
                 + "上げられます）。常時表示ではステータスバーの上に"
                 + "重ねて表示しますが、端末やOne UIによっては"
                 + "ステータスバー領域のタップが効かない場合があります。",
-                11, 0xA6FFFFFF, false);
+                11, 0xCCFFFFFF, false);
         cameraNote.setGravity(Gravity.LEFT);
         sheetContent.addView(cameraNote);
         addSliderRow(sheetContent, "横位置", -220, 220,
@@ -2615,7 +2625,7 @@ public class MainActivity extends Activity {
         TextView funNote = tv("シェイクは誤爆防止のため強く2回振ったときだけ"
                 + "反応し、アプリ表示中のみ有効です。フェードアウトは終了30秒前から"
                 + "音量を下げ、停止後に元の音量へ戻します（表示中のみ）。",
-                11, 0xA6FFFFFF, false);
+                11, 0xCCFFFFFF, false);
         funNote.setGravity(Gravity.LEFT);
         sheetContent.addView(funNote);
 
@@ -2670,7 +2680,7 @@ public class MainActivity extends Activity {
                 + "シェル権限でカバー画面へ直接起動したり、通知アクセス等の"
                 + "権限付与を簡略化できます。無くても従来どおり使えます。"
                 + "One UIの制限でカバー画面に出ない場合があります（実機未確認）。",
-                11, 0xA6FFFFFF, false);
+                11, 0xCCFFFFFF, false);
         shizukuNote.setGravity(Gravity.LEFT);
         sheetContent.addView(shizukuNote);
 
@@ -2720,7 +2730,7 @@ public class MainActivity extends Activity {
         overlayBtn.setText("「他のアプリの上に表示」を許可する");
         overlayBtn.setTextSize(15);
         overlayBtn.setAllCaps(false);
-        overlayBtn.setTextColor(Appearance.onColor(accent));
+        overlayBtn.setTextColor(Color.WHITE);
         styleLiquid((LiquidTextButton) overlayBtn, true);
         overlayBtn.setOnClickListener(v -> openOverlaySettings());
         LinearLayout.LayoutParams oLp = new LinearLayout.LayoutParams(
@@ -2734,13 +2744,13 @@ public class MainActivity extends Activity {
                 14, 0xCCFFFFFF, false);
         verLabel.setGravity(Gravity.LEFT);
         sheetContent.addView(verLabel);
-        updateStatus = tv("", 13, 0x99FFFFFF, false);
+        updateStatus = tv("", 13, 0xBFFFFFFF, false);
         updateStatus.setGravity(Gravity.LEFT);
         sheetContent.addView(updateStatus);
         updateBtn = new LiquidTextButton(this);
         updateBtn.setTextSize(15);
         updateBtn.setAllCaps(false);
-        updateBtn.setTextColor(Appearance.onColor(accent));
+        updateBtn.setTextColor(Color.WHITE);
         styleLiquid((LiquidTextButton) updateBtn, true);
         updateBtn.setOnClickListener(v -> onUpdateButton());
         LinearLayout.LayoutParams uLp = new LinearLayout.LayoutParams(
@@ -2770,6 +2780,25 @@ public class MainActivity extends Activity {
             }
             return false;
         } catch (Exception e) { return false; }
+    }
+
+    @Override protected void onNewIntent(Intent intent) {
+        super.onNewIntent(intent);
+        setIntent(intent);
+        // アイランドのダブルタップから戻ったときは入場モーションでつなぐ
+        if (intent != null
+                && intent.getBooleanExtra(EXTRA_FROM_ISLAND, false)) {
+            intent.removeExtra(EXTRA_FROM_ISLAND);
+            if (root != null) {
+                root.setPivotX(root.getWidth() / 2f);
+                root.setPivotY(0f);
+                root.setScaleX(0.94f);
+                root.setScaleY(0.94f);
+                root.animate().scaleX(1f).scaleY(1f).setDuration(420)
+                        .setInterpolator(new android.view.animation
+                                .OvershootInterpolator(0.9f)).start();
+            }
+        }
     }
 
     @Override protected void onResume() {
@@ -3059,7 +3088,22 @@ public class MainActivity extends Activity {
         final int seq = ++artRequestSeq;
         artExecutor.execute(() -> {
             Bitmap best = fallback;
-            Bitmap fromUri = loadArtUri(artUri);
+            // Spotifyの画像CDNはURL中のサイズコード差し替えで
+            // 高解像度版（640px）がログイン無しで取れる場合がある。
+            // 取れたらアップスケーリングより優先し、失敗時は従来動作。
+            Bitmap fromUri = null;
+            for (String cand : spotifyHiResCandidates(artUri)) {
+                Bitmap b = loadArtUri(cand);
+                if (b != null && (fromUri == null
+                        || Math.max(b.getWidth(), b.getHeight())
+                                > Math.max(fromUri.getWidth(),
+                                        fromUri.getHeight()))) {
+                    fromUri = b;
+                }
+                if (fromUri != null && Math.max(fromUri.getWidth(),
+                        fromUri.getHeight()) >= 640) break;
+            }
+            if (fromUri == null) fromUri = loadArtUri(artUri);
             if (fromUri != null && (best == null
                     || Math.max(fromUri.getWidth(), fromUri.getHeight())
                             > Math.max(best.getWidth(), best.getHeight()))) {
@@ -3078,6 +3122,29 @@ public class MainActivity extends Activity {
                 }
             });
         });
+    }
+
+    /**
+     * Spotify画像CDN（i.scdn.co/image/ab67616d…）の高解像度候補URL。
+     * ab67616d の直後8文字がサイズコードで、0000b273 が640px版。
+     * 存在しない場合は404になるだけなので、失敗時は従来動作へ戻る。
+     * ログイン・認証は使わない。
+     */
+    private java.util.List<String> spotifyHiResCandidates(String uriStr) {
+        java.util.List<String> out = new java.util.ArrayList<>();
+        if (uriStr == null) return out;
+        int idx = uriStr.indexOf("ab67616d");
+        if (idx < 0 || !uriStr.contains("scdn.co")) return out;
+        int sizeStart = idx + "ab67616d".length();
+        if (uriStr.length() < sizeStart + 8) return out;
+        String cur = uriStr.substring(sizeStart, sizeStart + 8);
+        for (String code : new String[]{"0000b273", "00001e02"}) {
+            if (!code.equals(cur)) {
+                out.add(uriStr.substring(0, sizeStart) + code
+                        + uriStr.substring(sizeStart + 8));
+            }
+        }
+        return out;
     }
 
     /** メタデータURI（content:// または http(s)://）から画像を読む。 */
@@ -3119,7 +3186,7 @@ public class MainActivity extends Activity {
             BitmapFactory.Options opts = new BitmapFactory.Options();
             int sample = 1;
             while (Math.max(bounds.outWidth, bounds.outHeight) / (sample * 2)
-                    >= 1600) {
+                    >= 2400) {
                 sample *= 2;
             }
             opts.inSampleSize = sample;
@@ -3129,14 +3196,17 @@ public class MainActivity extends Activity {
         }
     }
 
-    /** アップスケーリング（最大1440px）＋アンシャープマスク。 */
+    /**
+     * アップスケーリング（最大1920px、小さい画像は最大3倍）＋
+     * 2段アンシャープマスク。ハローが出ないよう補正量に上限を付ける。
+     */
     private Bitmap enhanceArt(Bitmap src) {
         if (src == null || src.isRecycled()) return null;
         try {
             int maxDim = Math.max(src.getWidth(), src.getHeight());
-            int target = maxDim < 1080
-                    ? Math.min(1440, Math.max(1080, maxDim * 2))
-                    : Math.min(maxDim, 1440);
+            int target = maxDim < 1440
+                    ? Math.min(1920, Math.max(1440, maxDim * 3))
+                    : Math.min(maxDim, 1920);
             Bitmap scaled = src;
             if (target != maxDim) {
                 float sc = (float) target / maxDim;
@@ -3147,26 +3217,35 @@ public class MainActivity extends Activity {
             int w = scaled.getWidth(), h = scaled.getHeight();
             int[] px = new int[w * h];
             scaled.getPixels(px, 0, w, 0, 0, w, h);
-            int[] blur = px.clone();
-            boxBlur(blur, w, h, 2);
-            for (int i = 0; i < px.length; i++) {
-                int c = px[i], b = blur[i];
-                int r = clamp(Color.red(c)
-                        + Math.round((Color.red(c) - Color.red(b)) * 0.55f),
-                        0, 255);
-                int g = clamp(Color.green(c)
-                        + Math.round((Color.green(c) - Color.green(b)) * 0.55f),
-                        0, 255);
-                int bl = clamp(Color.blue(c)
-                        + Math.round((Color.blue(c) - Color.blue(b)) * 0.55f),
-                        0, 255);
-                px[i] = (c & 0xFF000000) | (r << 16) | (g << 8) | bl;
-            }
+            // 1段目: 半径2・強め（補正は±30まででハローを抑える）
+            unsharp(px, w, h, 2, 0.9f, 30);
+            // 2段目: 半径1・細部だけ軽く
+            unsharp(px, w, h, 1, 0.45f, 18);
             Bitmap out = Bitmap.createBitmap(w, h, Bitmap.Config.ARGB_8888);
             out.setPixels(px, 0, w, 0, 0, w, h);
             return out;
         } catch (Exception e) {
             return src;
+        }
+    }
+
+    /** アンシャープマスク（amount倍、補正量は±limitまで）。 */
+    private void unsharp(int[] px, int w, int h, int radius,
+                         float amount, int limit) {
+        int[] blur = px.clone();
+        boxBlur(blur, w, h, radius);
+        for (int i = 0; i < px.length; i++) {
+            int c = px[i], b = blur[i];
+            int r = clamp(Color.red(c) + clamp(
+                    Math.round((Color.red(c) - Color.red(b)) * amount),
+                    -limit, limit), 0, 255);
+            int g = clamp(Color.green(c) + clamp(
+                    Math.round((Color.green(c) - Color.green(b)) * amount),
+                    -limit, limit), 0, 255);
+            int bl = clamp(Color.blue(c) + clamp(
+                    Math.round((Color.blue(c) - Color.blue(b)) * amount),
+                    -limit, limit), 0, 255);
+            px[i] = (c & 0xFF000000) | (r << 16) | (g << 8) | bl;
         }
     }
 
@@ -3451,6 +3530,8 @@ public class MainActivity extends Activity {
     /** アイランドにイベント表示（数秒で収束）。アプリ内アイランド有効時のみ。 */
     private void islandEvent(String text, float volFrac) {
         if (island == null || Prefs.islandMode(this) == 0 || aodDimmed) return;
+        // アプリ内ではアイランドを出さない（設定ON時、既定ON）
+        if (Prefs.islandHideInApp(this) && !islandPreviewing) return;
         // サブディスプレイではアイランドを出さない（設定ON時、既定ON）
         if (Prefs.islandHideOnCover(this) && isCoverScreen()
                 && !islandPreviewing) return;
@@ -3468,7 +3549,7 @@ public class MainActivity extends Activity {
         if (volumeOverlay == null || audio == null) return;
         // アイランド有効時は音量もアイランドで見せ、二重表示しない
         boolean islandUsable = Prefs.islandMode(this) != 0 && !aodDimmed
-                && island != null
+                && island != null && !Prefs.islandHideInApp(this)
                 && !(Prefs.islandHideOnCover(this) && isCoverScreen());
         if (islandUsable) {
             int cur0 = audio.getStreamVolume(AudioManager.STREAM_MUSIC);

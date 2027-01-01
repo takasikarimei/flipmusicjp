@@ -180,8 +180,28 @@ final class Glass {
             p.setColor(shadowAlphas[i] << 24);
             canvas.save();
             canvas.translate(0, (shadowBase + i * 0.7f) * dp);
-            canvas.drawPath(path, p);
+            // 下の層ほど少し縮めて影の縁を柔らかくする（段差防止）
+            RectF sh = new RectF(b);
+            sh.inset(i * 0.9f * dp, i * 0.5f * dp);
+            canvas.drawPath(shapePath(sh, Math.max(0, radius - i * 0.9f * dp)), p);
             canvas.restore();
+        }
+
+        // API33+ は AGSL の連続屈折（段リングの段差が無い）。
+        // ティントは下地輝度で反転し、アクセント染めは薄く混ぜる
+        if (bd != null && bd.blurredArt != null) {
+            float lum0 = bd.artLuminance;
+            int tint = lum0 > 0.55f ? 0x30000000
+                    : lum0 > 0.38f ? 0x1C000000 : 0x12FFFFFF;
+            if (tintAccent != 0) {
+                boolean wide = b.width() > b.height() * 2f;
+                tint = Appearance.withAlpha(tintAccent,
+                        wide ? 14 : (active ? 26 : 38));
+            }
+            if (LiquidShader.draw(canvas, host, b, radius, bd, tint,
+                    pressed, pressFx, pressFy, dp)) {
+                return;
+            }
         }
 
         canvas.save();
@@ -198,11 +218,16 @@ final class Glass {
         if (drewArt) {
             float minSide = Math.min(b.width(), b.height());
             // 段階を細かくして屈折の段差（バンディング）を減らす
-            float[] ringInsets = {0.18f, 0.15f, 0.12f, 0.09f, 0.06f, 0.03f};
+            // 段を細かくして屈折の段差（バンディング）を目立たなくする
+            float[] ringInsets = {0.20f, 0.185f, 0.17f, 0.155f, 0.14f,
+                    0.125f, 0.11f, 0.095f, 0.08f, 0.065f, 0.05f, 0.035f};
             float[] ringLens = tallPill
-                    ? new float[]{1.05f, 1.09f, 1.13f, 1.17f, 1.22f, 1.28f}
-                    : new float[]{1.08f, 1.15f, 1.23f, 1.32f, 1.42f, 1.54f};
-            float[] ringShift = {0.02f, 0.035f, 0.05f, 0.065f, 0.085f, 0.105f};
+                    ? new float[]{1.03f, 1.05f, 1.07f, 1.09f, 1.11f, 1.13f,
+                            1.15f, 1.18f, 1.20f, 1.23f, 1.26f, 1.30f}
+                    : new float[]{1.04f, 1.07f, 1.10f, 1.14f, 1.18f, 1.22f,
+                            1.27f, 1.32f, 1.37f, 1.43f, 1.49f, 1.56f};
+            float[] ringShift = {0.012f, 0.02f, 0.028f, 0.036f, 0.045f,
+                    0.054f, 0.063f, 0.072f, 0.082f, 0.092f, 0.102f, 0.112f};
             for (int i = 0; i < ringInsets.length; i++) {
                 float inset = minSide * ringInsets[i];
                 RectF inner = new RectF(b);
@@ -280,22 +305,11 @@ final class Glass {
 
         canvas.restore();
 
-        // 色収差は外周だけ。v5.2で少し強くしてレンズ感を出す
+        // 色収差リムは安っぽく見えるため廃止（AGSL側も縁だけ極弱）
         p.setStyle(Paint.Style.STROKE);
-        p.setStrokeWidth(Math.max(1f, 0.9f * dp));
         RectF rim = new RectF(b);
         rim.inset(0.8f * dp, 0.8f * dp);
         float rimRadius = Math.max(0, radius - 0.8f * dp);
-        canvas.save();
-        canvas.translate(-1.0f * dp, -1.0f * dp);
-        p.setColor(0x3A7FE7FF);
-        canvas.drawPath(shapePath(rim, rimRadius), p);
-        canvas.restore();
-        canvas.save();
-        canvas.translate(1.0f * dp, 1.0f * dp);
-        p.setColor(0x2EFF8FD8);
-        canvas.drawPath(shapePath(rim, rimRadius), p);
-        canvas.restore();
 
         // リム: 左上が明るく右下は暗い（全周均一の白線にしない）。
         // アクセント色を縁の内部反射として薄く混ぜる。
@@ -305,7 +319,7 @@ final class Glass {
                 ? Appearance.withAlpha(
                         Appearance.mix(0xFF000000, tintAccent, 0.18f), 0x66)
                 : 0x66000000;
-        p.setStrokeWidth(Math.max(1f, 1.5f * dp));
+        p.setStrokeWidth(Math.max(1f, 1.2f * dp));
         p.setShader(new LinearGradient(b.left, b.top, b.right, b.bottom,
                 new int[]{Appearance.withAlpha(rimBright, 0xF2),
                         0x40FFFFFF, 0x14FFFFFF, rimDark},
@@ -1081,9 +1095,9 @@ final class LiquidTextButton extends Button {
         this.backdrop = backdrop;
         this.accent = accent;
         this.selectedChip = selectedChip;
-        // 選択中は下地（ジャケット連動色で染まるガラス）ではなく
-        // 実際に塗るアクセント色から文字色を決める（黒文字化の防止）
-        if (selectedChip) setTextColor(Appearance.onColor(accent));
+        // 選択中はアクセントを白文字が読める濃さまで落として塗り、
+        // 文字は常に白（明るいアクセントで黒文字が沈むのを防ぐ）
+        if (selectedChip) setTextColor(Color.WHITE);
         invalidate();
     }
 
@@ -1130,8 +1144,8 @@ final class LiquidTextButton extends Button {
             // 選択中は不透明アクセント＋白リングで一目で分かるようにし、
             // 未選択は暗いベール＋細い輪郭に落として差をはっきりさせる
             veil.setColor(selectedChip
-                    ? Appearance.withAlpha(accent, 0xFF)
-                    : (pressedVisual ? 0x80000000 : 0x66000000));
+                    ? Appearance.darkenForWhite(accent)
+                    : (pressedVisual ? 0x8C000000 : 0x73000000));
             RectF inner = new RectF(b);
             inner.inset(1f * dp, 1f * dp);
             canvas.drawPath(Glass.shapePath(inner, radius), veil);
@@ -1151,7 +1165,7 @@ final class LiquidTextButton extends Button {
         } else if (w > 0 && h > 0) {
             Paint p = new Paint(Paint.ANTI_ALIAS_FLAG);
             p.setStyle(Paint.Style.FILL);
-            p.setColor(selectedChip ? accent
+            p.setColor(selectedChip ? Appearance.darkenForWhite(accent)
                     : (pressedVisual ? 0x40FFFFFF : 0x26FFFFFF));
             RectF b = new RectF(0, 0, w, h);
             canvas.drawPath(Glass.shapePath(b, h / 2f), p);
@@ -1195,6 +1209,16 @@ final class IslandView extends View {
     private float volumeFrac = -1f; // >=0 のとき音量バー表示
     private float morph = 0f; // 0=小型 1=展開（オーバーシュートで1超えあり）
     private android.animation.ValueAnimator morphAnim;
+    private android.animation.ValueAnimator popAnim;
+    // モーフィング中は展開サイズで測ってピルだけ描画で伸縮させる。
+    // 毎フレーム requestLayout すると親全体の再レイアウトと
+    // オーバーレイの updateViewLayout（WindowManagerへのIPC）が走り、
+    // アニメーションが追いつかずカクつくため。
+    private boolean measureExpanded = false;
+    private float smallWpx = 0f, bigWpx = 0f, smallHpx = 0f, bigHpx = 0f;
+    // ellipsize のキャッシュ（毎フレーム measureText しない）
+    private String ellCacheIn, ellCacheOut;
+    private float ellCacheW = -1f, ellCacheSize = -1f;
     private float thumbPop = 1f; // 曲変更時のジャケットの小さなポップ
     private float playPop = 1f; // 再生/一時停止切替時のアイコンのポップ
     private float level = 0f;
@@ -1203,6 +1227,7 @@ final class IslandView extends View {
     private float cameraBlankDp = 40f; // インカメ部分の黒い空白の幅（dp）
     private long downMs = 0L;
     private float downX = 0f;
+    private long lastTapMs = 0L; // ダブルタップ判定用
 
     IslandView(Context c) {
         super(c);
@@ -1271,6 +1296,7 @@ final class IslandView extends View {
     }
 
     private void popThumb() {
+        if (popAnim != null) popAnim.cancel();
         android.animation.ValueAnimator a =
                 android.animation.ValueAnimator.ofFloat(0.58f, 1f);
         a.setDuration(480);
@@ -1279,10 +1305,12 @@ final class IslandView extends View {
             thumbPop = (float) v.getAnimatedValue();
             invalidate();
         });
+        popAnim = a;
         a.start();
     }
 
     private void popPlay() {
+        if (popAnim != null) popAnim.cancel();
         android.animation.ValueAnimator a =
                 android.animation.ValueAnimator.ofFloat(0.52f, 1f);
         a.setDuration(420);
@@ -1291,6 +1319,7 @@ final class IslandView extends View {
             playPop = (float) v.getAnimatedValue();
             invalidate();
         });
+        popAnim = a;
         a.start();
     }
     void setLevel(float v) {
@@ -1320,14 +1349,28 @@ final class IslandView extends View {
 
     private void animateMorph(float target) {
         if (morphAnim != null) morphAnim.cancel();
+        // 展開サイズで一度だけ測り直し、あとは描画だけで伸縮させる
+        // （毎フレームの再レイアウト／オーバーレイIPCがカクつきの主因）
+        if (!measureExpanded) {
+            measureExpanded = true;
+            requestLayout();
+        }
         morphAnim = android.animation.ValueAnimator.ofFloat(morph, target);
-        morphAnim.setDuration(target > morph ? 380 : 300);
+        morphAnim.setDuration(target > morph ? 340 : 280);
         morphAnim.setInterpolator(
                 new android.view.animation.OvershootInterpolator(1.7f));
         morphAnim.addUpdateListener(a -> {
             morph = Math.max(0f, Math.min(1.08f, (float) a.getAnimatedValue()));
-            requestLayout();
             invalidate();
+        });
+        morphAnim.addListener(new android.animation.AnimatorListenerAdapter() {
+            @Override public void onAnimationEnd(
+                    android.animation.Animator animation) {
+                if (target == 0f && measureExpanded) {
+                    measureExpanded = false;
+                    requestLayout();
+                }
+            }
         });
         morphAnim.start();
     }
@@ -1342,24 +1385,42 @@ final class IslandView extends View {
         // 制限する（v5.2.5。インカメ位置では特に狭める）
         float bigW = Math.min(maxW,
                 Math.min(cameraPill ? 264f : 320f, maxW / dp * 0.80f) * dp);
-        float mf = Math.max(0f, Math.min(1.05f, morph));
-        float w = smallW + (bigW - smallW) * mf;
         float smallH = cameraPill ? 32f : 38f;
+        smallWpx = smallW; bigWpx = bigW;
+        smallHpx = smallH * dp; bigHpx = 68f * dp;
+        float mf = measureExpanded ? 1f
+                : Math.max(0f, Math.min(1.05f, morph));
+        float w = smallW + (bigW - smallW) * mf;
         float h = (smallH + (68f - smallH) * mf) * dp;
         setMeasuredDimension(Math.round(w), Math.round(h));
     }
 
+    /** 現在のピル矩形（モーフィング中はビューより小さい）。 */
+    private RectF pillRect() {
+        float mf = Math.max(0f, Math.min(1f, morph));
+        float pw = smallWpx > 0
+                ? smallWpx + (bigWpx - smallWpx) * mf : getWidth();
+        float ph = smallHpx > 0
+                ? smallHpx + (bigHpx - smallHpx) * mf : getHeight();
+        float left = (getWidth() - pw) / 2f;
+        return new RectF(left, 0f, left + pw, ph);
+    }
+
     @Override public boolean onTouchEvent(MotionEvent e) {
+        RectF pill = pillRect();
+        float ex = e.getX() - pill.left;
+        float ey = e.getY() - pill.top;
         switch (e.getActionMasked()) {
             case MotionEvent.ACTION_DOWN:
+                if (!pill.contains(e.getX(), e.getY())) return false;
                 downMs = e.getEventTime();
-                downX = e.getX();
+                downX = ex;
                 return true;
             case MotionEvent.ACTION_UP: {
                 long dt = e.getEventTime() - downMs;
-                float w = getWidth();
+                float w = pill.width();
                 float dp = getResources().getDisplayMetrics().density * uiScale;
-                float dx = e.getX() - downX;
+                float dx = ex - downX;
                 if (listener != null) listener.onInteract();
                 if (dt > 550 && Math.abs(dx) < 24f * dp) {
                     if (listener != null) listener.onOpenApp();
@@ -1371,25 +1432,34 @@ final class IslandView extends View {
                     }
                     if (!isExpanded()) showEvent("", -1f);
                 } else if (isExpanded() && cameraPill
-                        && e.getY() > getHeight() * 0.5f
-                        && Math.abs(e.getX() - w / 2f) < 72f * dp) {
+                        && ey > pill.height() * 0.5f
+                        && Math.abs(ex - w / 2f) < 72f * dp) {
                     // インカメ配置: 下段中央の操作ゾーン（各48dp）
-                    float zoneX = e.getX() - (w / 2f - 72f * dp);
+                    float zoneX = ex - (w / 2f - 72f * dp);
                     if (listener != null) {
                         if (zoneX < 48f * dp) listener.onPrev();
                         else if (zoneX < 96f * dp) listener.onPlayPause();
                         else listener.onNext();
                     }
                 } else if (isExpanded() && !cameraPill
-                        && e.getX() > w - 144f * dp) {
+                        && ex > w - 144f * dp) {
                     // 右側の操作ゾーン: 前曲／再生・一時停止／次曲（各48dp）
-                    float zoneX = e.getX() - (w - 144f * dp);
+                    float zoneX = ex - (w - 144f * dp);
                     if (listener != null) {
                         if (zoneX < 48f * dp) listener.onPrev();
                         else if (zoneX < 96f * dp) listener.onPlayPause();
                         else listener.onNext();
                     }
+                } else if (e.getEventTime() - lastTapMs < 340) {
+                    // ダブルタップ: アイランドを拡大させてからアプリへ戻る
+                    // （ピルが膨らんで画面へつながる遷移に見せる）
+                    lastTapMs = 0L;
+                    showEvent("", -1f);
+                    postDelayed(() -> {
+                        if (listener != null) listener.onOpenApp();
+                    }, 230);
                 } else {
+                    lastTapMs = e.getEventTime();
                     toggleExpanded();
                 }
                 performClick();
@@ -1406,8 +1476,11 @@ final class IslandView extends View {
 
     @Override protected void onDraw(Canvas canvas) {
         super.onDraw(canvas);
-        float w = getWidth(), h = getHeight();
-        if (w <= 0 || h <= 0) return;
+        if (getWidth() <= 0 || getHeight() <= 0) return;
+        // ビューは展開サイズのまま、ピルだけ morph で伸縮させる
+        RectF pill = pillRect();
+        canvas.translate(pill.left, pill.top);
+        float w = pill.width(), h = pill.height();
         float dp = getResources().getDisplayMetrics().density * uiScale;
         float m = Math.min(1f, morph);
         // モーフィングのオーバーシュートでピル全体が液体らしく伸縮する
@@ -1725,11 +1798,25 @@ final class IslandView extends View {
 
     private String ellipsize(String text, Paint p, float maxW) {
         if (text == null || maxW <= 0) return "";
-        if (p.measureText(text) <= maxW) return text;
-        String t = text;
-        while (t.length() > 1 && p.measureText(t + "…") > maxW) {
-            t = t.substring(0, t.length() - 1);
+        float bucket = Math.round(maxW / 8f) * 8f;
+        if (text.equals(ellCacheIn) && bucket == ellCacheW
+                && p.getTextSize() == ellCacheSize && ellCacheOut != null) {
+            return ellCacheOut;
         }
-        return t + "…";
+        String out;
+        if (p.measureText(text) <= maxW) {
+            out = text;
+        } else {
+            String t = text;
+            while (t.length() > 1 && p.measureText(t + "…") > maxW) {
+                t = t.substring(0, t.length() - 1);
+            }
+            out = t + "…";
+        }
+        ellCacheIn = text;
+        ellCacheW = bucket;
+        ellCacheSize = p.getTextSize();
+        ellCacheOut = out;
+        return out;
     }
 }

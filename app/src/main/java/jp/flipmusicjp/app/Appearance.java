@@ -120,6 +120,22 @@ final class Appearance {
         return lum > 0.62 ? 0xFF111111 : Color.WHITE;
     }
 
+    /**
+     * 白文字が読める濃さまで色を落とす。明るいアクセント（黄・白・
+     * シアン等）で黒文字が沈んで見えづらいという実機フィードバック
+     * への対応で、選択中チップ等はこの色＋白文字で統一する。
+     */
+    static int darkenForWhite(int color) {
+        int c = color;
+        for (int i = 0; i < 8; i++) {
+            double lum = (0.299 * Color.red(c) + 0.587 * Color.green(c)
+                    + 0.114 * Color.blue(c)) / 255.0;
+            if (lum <= 0.40) break;
+            c = mix(c, 0xFF000000, 0.22f);
+        }
+        return c;
+    }
+
     static int withAlpha(int color, int alpha) {
         return (alpha << 24) | (color & 0x00FFFFFF);
     }

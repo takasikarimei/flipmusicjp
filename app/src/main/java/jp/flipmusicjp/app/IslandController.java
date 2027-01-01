@@ -148,6 +148,7 @@ final class IslandController {
                 Intent i = new Intent(context, MainActivity.class);
                 i.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK
                         | Intent.FLAG_ACTIVITY_SINGLE_TOP);
+                i.putExtra(MainActivity.EXTRA_FROM_ISLAND, true);
                 try { context.startActivity(i); } catch (Exception ignored) {}
             }
         });

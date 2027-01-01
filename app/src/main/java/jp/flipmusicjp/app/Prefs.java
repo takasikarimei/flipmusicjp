@@ -331,6 +331,18 @@ final class Prefs {
         putBool(c, "island_hide_on_cover", v);
     }
 
+    /**
+     * アプリ内（フォアグラウンド）ではアイランドを出さない（v5.2.14、既定ON）。
+     * 常時表示オーバーレイ（他アプリ使用時）は従来どおり。
+     * OFFにするとアプリ内でも表示する。位置プレビュー中は例外で出す。
+     */
+    static boolean islandHideInApp(Context c) {
+        return getBool(c, "island_hide_in_app", true);
+    }
+    static void setIslandHideInApp(Context c, boolean v) {
+        putBool(c, "island_hide_in_app", v);
+    }
+
     /** シェイクで次の曲（既定OFF。誤爆防止のため明示ONのみ）。 */
     static boolean shakeNext(Context c) { return getBool(c, "shake_next", false); }
     static void setShakeNext(Context c, boolean v) { putBool(c, "shake_next", v); }
