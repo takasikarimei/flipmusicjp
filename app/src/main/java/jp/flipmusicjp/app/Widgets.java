@@ -1221,6 +1221,13 @@ final class IslandView extends View {
     // 幅・高さ別々のモーフ（0=小型 1=展開、オーバーシュートで1超えあり）。
     // morphは高さ側で、コンテンツのフェード進行に使う。
     private float morph = 0f;
+    private float morphTarget = 0f; // 当たり判定は到達先の形に合わせる
+    // フレーム（ビュー／窓）自体をピル寸法に合わせるか。展開中・
+    // モーフ中だけ展開寸法、収束完了後は小型ピル寸法まで縮める。
+    // 固定フレームのままだと透明な帯までタッチを吸ってしまうため。
+    // 配置は中央寄せ＋上寄せなので、リサイズしてもピル中心と
+    // 上端は動かない（windowAnimations=0で横スライドも出ない）。
+    private boolean frameExpanded = false;
     private float morphW = 0f, morphH = 0f;
     private final Object morphWKey = new Object();
     private final Object morphHKey = new Object();
@@ -1228,19 +1235,12 @@ final class IslandView extends View {
     private final Object playPopKey = new Object();
     private final Object pressKey = new Object();
     private final Object appearKey = new Object();
-    // 幅・高さとも常に展開サイズで測り、ピルだけ描画で伸縮させる。
-    // 毎フレーム requestLayout すると親全体の再レイアウトと
-    // オーバーレイの updateViewLayout（WindowManagerへのIPC）が走り、
-    // アニメーションが追いつかずカクつくため。
-    // さらに、モーフ開始／終了で測り幅自体を変えると、オーバーレイ
-    // ウィンドウのフレームが左端基準でリサイズされ、中央寄せへ
-    // 戻る約300msの横スライドが出る（実機録画で確認: 縮小完了直後
-    // にピル中心が約244px左へ飛んでから戻っていた）。幅を固定す
-    // ればフレームは動かず、ピル中心は常にビュー中心に一致する。
-    // v5.2.26: 高さも固定する。モーフ開始／終了でフレーム高さが
-    // 変わると、One UI側のフレーム再配置で中心が数px横へずれて
-    // 見えることがあったため、フレーム自体を一切リサイズしない。
-    // ピル外（左右・下の帯）のタッチは消費しない。
+    // モーフ中はフレームを展開サイズに固定し、ピルだけ描画で
+    // 伸縮させる（毎フレームの再レイアウト／IPCを避ける）。
+    // v5.2.29: 当たり判定がデカすぎるため、収束完了後はフレーム
+    // 自体を小型ピル寸法へ縮める。リサイズはモーフ前後の2回だけ
+    // で、配置は中央寄せ＋上寄せ、windowAnimations=0のため
+    // ピル中心・上端は動かない想定（実機で横ずれ再発を確認）。
     private float smallWpx = 0f, bigWpx = 0f, smallHpx = 0f, bigHpx = 0f;
     // ellipsize のキャッシュ（毎フレーム measureText しない）。
     // タイトル／アーティストが交互に来るため複数エントリ持つ。
@@ -1286,6 +1286,22 @@ final class IslandView extends View {
     IslandView(Context c) {
         super(c);
         setClickable(true);
+    }
+
+    /** 角丸ピルの内側か（矩形の四隅の透明部分は外す）。 */
+    private boolean pillContains(float x, float y) {
+        RectF pill = pillRect();
+        if (!pill.contains(x, y)) return false;
+        float dp = getResources().getDisplayMetrics().density * uiScale;
+        float m = clamp01(morphH);
+        float radius = Math.min(pill.height() / 2f,
+                (RADIUS_SMALL + (RADIUS_BIG - RADIUS_SMALL) * m) * dp);
+        float cx = Math.max(pill.left + radius,
+                Math.min(x, pill.right - radius));
+        float cy = Math.max(pill.top + radius,
+                Math.min(y, pill.bottom - radius));
+        float dx = x - cx, dy = y - cy;
+        return dx * dx + dy * dy <= radius * radius;
     }
 
     void setListener(Listener l) { listener = l; }
@@ -1450,6 +1466,9 @@ final class IslandView extends View {
             // 中途半端な値や無駄な再描画を残さない）
             Springs.cancel(appearKey);
             appear = 0f;
+            // 隠れている間に収束が終わらなかった場合も、次に
+            // 出るときは到達先の寸法で測る
+            frameExpanded = morphTarget > 0.5f;
         }
     }
 
@@ -1479,6 +1498,12 @@ final class IslandView extends View {
         // 閉じるとき横だけ先に縮んで横移動に見えるため廃止）。
         // 中心は常にピル中心＝カメラ位置に固定され、まっすぐ伸縮する。
         Springs.cancel(morphWKey);
+        morphTarget = target;
+        if (target > 0.5f && !frameExpanded) {
+            // 展開モーフの前にフレームを広げる（中心・上端は不変）
+            frameExpanded = true;
+            requestLayout();
+        }
         boolean expanding = target > morphH;
         Springs.animate(morphHKey, morphH, target,
                 expanding ? 0.46f : 0.44f, expanding ? 0.80f : 0.88f,
@@ -1491,7 +1516,12 @@ final class IslandView extends View {
                         morphW = morphH;
                         invalidate();
                     }
-                }, null);
+                }, () -> {
+                    if (morphTarget <= 0.5f && frameExpanded) {
+                        frameExpanded = false;
+                        requestLayout();
+                    }
+                });
     }
 
     @Override protected void onMeasure(int wSpec, int hSpec) {
@@ -1505,10 +1535,15 @@ final class IslandView extends View {
                 Math.min(BIG_W, maxW / dp * 0.92f) * dp);
         smallWpx = smallW; bigWpx = bigW;
         smallHpx = SMALL_H * dp; bigHpx = BIG_H * dp;
-        // 幅・高さとも常に展開サイズで固定（上のコメント参照）。
-        // 通常時もウィンドウ／ビュー寸法は変わらず、ピルだけが
-        // 中央で伸縮するので、フレーム再配置による横ずれが出ない。
-        setMeasuredDimension(Math.round(bigW), Math.round(bigHpx));
+        // 通常時は小型ピル寸法、展開・モーフ中だけ展開寸法。
+        // 当たり判定を見た目ぴったりにし、ピル外のタッチを
+        // 背後のアプリへ通すため（中央寄せ配置で中心は不変）。
+        if (frameExpanded) {
+            setMeasuredDimension(Math.round(bigW), Math.round(bigHpx));
+        } else {
+            setMeasuredDimension(Math.round(smallW),
+                    Math.round(smallHpx));
+        }
     }
 
     /** 現在のピル矩形（モーフィング中はビューより小さい）。 */
@@ -1562,7 +1597,7 @@ final class IslandView extends View {
         float ey = e.getY() - pill.top;
         switch (e.getActionMasked()) {
             case MotionEvent.ACTION_DOWN: {
-                if (!pill.contains(e.getX(), e.getY())) return false;
+                if (!pillContains(e.getX(), e.getY())) return false;
                 downMs = e.getEventTime();
                 downX = ex;
                 float dp0 = getResources().getDisplayMetrics().density
@@ -1698,6 +1733,7 @@ final class IslandView extends View {
         playPop = 1f;
         pressScale = 1f;
         appear = 0f;
+        frameExpanded = morphTarget > 0.5f;
         super.onDetachedFromWindow();
     }
 
