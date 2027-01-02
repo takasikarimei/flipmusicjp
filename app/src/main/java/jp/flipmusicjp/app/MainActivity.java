@@ -338,6 +338,10 @@ public class MainActivity extends Activity {
             if (controller == null) refreshController();
             else maybeSwitchToPlaying();
             updateProgress();
+            // アイランド表示モードに関係なく左側ステータスバーを判定
+            ShizukuHelper.setLeftStatusHiddenWhilePlaying(MainActivity.this,
+                    MediaSessions.hasLiveTrackSession(MainActivity.this, controller)
+                            && Prefs.hideLeftStatusWhilePlaying(MainActivity.this));
             updateVolLabel();
             updateClock();
             updateSleepLabel();
@@ -3918,9 +3922,16 @@ public class MainActivity extends Activity {
                 Prefs.hideLeftStatusWhilePlaying(this), c -> {
                     Prefs.setHideLeftStatusWhilePlaying(this, c);
                     IslandController.refreshAll();
+                    ShizukuHelper.setLeftStatusHiddenWhilePlaying(this,
+                            c && MediaSessions.hasLiveTrackSession(
+                                    this, controller));
                     toast(c ? "曲がある間は左側ステータスバーを消します"
                             : "左側ステータスバーを消しません");
                 });
+        TextView leftStatusDiagView = tv("左側ステータスバー診断: "
+                + ShizukuHelper.leftStatusDiag, 11, 0xCCFFFFFF, false);
+        leftStatusDiagView.setGravity(Gravity.LEFT);
+        sheetContent.addView(leftStatusDiagView);
         TextView islandArtDiagView = tv("ジャケット取得診断: "
                 + IslandController.artDiag, 11, 0xCCFFFFFF, false);
         islandArtDiagView.setGravity(Gravity.LEFT);

@@ -650,7 +650,9 @@ final class ShizukuHelper {
     static void setStatusMediaChipHidden(Context c, boolean hide, Callback cb) {
         exec(c, "settings get secure icon_blacklist", getResult -> {
             String current = firstLine(getResult);
-            if ("null".equals(current)) current = "";
+            if ("null".equals(current) || "none".equals(current)) {
+                current = "";
+            }
             if (!isSafeIconList(current)) {
                 cb.onResult("現在のicon_blacklistを読み取れませんでした: "
                         + trimForDisplay(getResult, 200));
@@ -705,35 +707,79 @@ final class ShizukuHelper {
         });
     }
 
-    // 再生中の左側ステータスバー非表示の現在状態（多重実行防止）
-    private static boolean leftStatusHidden = false;
+    // 再生中の左側ステータスバー非表示の状態（v5.2.38で強化）
+    private static Boolean leftStatusApplied = null; // 検証済み適用状態
     private static boolean leftStatusBusy = false;
+    private static boolean leftStatusDesired = false;
+    private static Context leftStatusContext = null;
+    private static long leftStatusLastVerifyMs = 0L;
+    /** 設定画面表示用の診断（現在の値・適用結果）。 */
+    static volatile String leftStatusDiag = "未実行";
+
+    private static String nowHms() {
+        return new java.text.SimpleDateFormat("HH:mm:ss",
+                java.util.Locale.JAPAN).format(new java.util.Date());
+    }
 
     /**
-     * 再生中だけ左側ステータスバー（時刻・メディアチップ）を隠す
-     * （v5.2.31）。icon_blacklistへ clock と ongoing_activity を
-     * 追加し、停止時はその2つだけ外して元へ戻す（既存リスト保持）。
-     * Shizuku未許可時は何もしない。状態が変わるときだけ実行する。
-     * clockトークンが効かない端末では時刻が残る場合がある。
+     * 曲がある間（一時停止中も含む）左側ステータスバーを隠す。
+     * v5.2.31版が効かなかった可能性への対策（v5.2.38）:
+     * - Samsungが未設定時に返す "none" を空として扱う
+     *   （従来はトークン "none" ごと書き戻していた）
+     * - 状態変化時だけでなく15秒ごとに現在値を読み直し、
+     *   トークンが消えていたら再適用する（定期再適用）
+     * - 書き込み後に読み戻して検証し、失敗したら次回再試行
+     * - 時刻・メディアチップに加え、通知アイコンも
+     *   `cmd statusbar send-disable-flag notification-icons` で隠す
+     * - 診断文字列に設定・Shizuku権限・現在値・結果を残す
+     * 停止・設定OFFでは clock/ongoing_activity を外し
+     * （常時メディア非表示設定ON時は ongoing_activity を残す）、
+     * 通知アイコンのdisableフラグも解除する。既存リストは保持。
+     * なおOne UIでは ongoing_activity の反映に端末再起動や
+     * System UI再起動が必要な場合がある（診断に明記）。
      */
-    static synchronized void setLeftStatusHiddenWhilePlaying(
-            Context c, boolean hide) {
-        if (hide == leftStatusHidden || leftStatusBusy) return;
-        if (!isGranted(c)) return;
-        leftStatusBusy = true;
+    static void setLeftStatusHiddenWhilePlaying(Context c, boolean hide) {
+        synchronized (ShizukuHelper.class) {
+            leftStatusDesired = hide;
+            leftStatusContext = c.getApplicationContext();
+            if (leftStatusBusy) return;
+            long now = android.os.SystemClock.uptimeMillis();
+            boolean settled = leftStatusApplied != null
+                    && leftStatusApplied == hide;
+            if (settled && now - leftStatusLastVerifyMs < 15000L) return;
+            if (!isGranted(c)) {
+                leftStatusDiag = "設定=" + (hide ? "消す" : "消さない")
+                        + " / Shizuku=" + (isRunning()
+                                ? "起動中だが未許可" : "未起動/未連携")
+                        + " のため未適用（" + nowHms() + "）";
+                leftStatusLastVerifyMs = now;
+                return;
+            }
+            leftStatusBusy = true;
+        }
         exec(c, "settings get secure icon_blacklist", getResult -> {
             String current = firstLine(getResult);
-            if ("null".equals(current)) current = "";
+            if ("null".equals(current) || "none".equals(current)) {
+                current = "";
+            }
             if (!isSafeIconList(current)) {
                 synchronized (ShizukuHelper.class) {
                     leftStatusBusy = false;
+                    leftStatusApplied = null;
+                    leftStatusLastVerifyMs =
+                            android.os.SystemClock.uptimeMillis();
+                    leftStatusDiag = "icon_blacklistを読み取れませんでした: "
+                            + trimForDisplay(getResult, 160)
+                            + "（" + nowHms() + "）";
                 }
                 return;
             }
             List<String> tokens = new ArrayList<>();
             for (String t : current.split(",")) {
-                if (!t.isEmpty()) tokens.add(t);
+                if (!t.isEmpty() && !tokens.contains(t)) tokens.add(t);
             }
+            boolean hadOurs = tokens.contains("clock")
+                    || tokens.contains("ongoing_activity");
             if (hide) {
                 if (!tokens.contains("clock")) tokens.add("clock");
                 if (!tokens.contains("ongoing_activity")) {
@@ -741,19 +787,68 @@ final class ShizukuHelper {
                 }
             } else {
                 tokens.remove("clock");
-                // メディア表示を常時隠す設定がONならそちらを優先
                 if (!Prefs.hideStatusMedia(c)) {
                     tokens.remove("ongoing_activity");
                 }
             }
-            String command = tokens.isEmpty()
+            String put = tokens.isEmpty()
                     ? "settings delete secure icon_blacklist"
                     : "settings put secure icon_blacklist "
                             + String.join(",", tokens);
-            exec(c, command, result -> {
+            // 通知アイコンはicon_blacklistにトークンが無いため
+            // disableフラグで隠す。解除は自分が隠した痕跡がある
+            // ときだけ行い、他所の設定を勝手に戻さない。
+            String flag = hide
+                    ? "; cmd statusbar send-disable-flag notification-icons"
+                    : (hadOurs
+                            ? "; cmd statusbar send-disable-flag none" : "");
+            exec(c, put + flag + "; settings get secure icon_blacklist",
+                    result -> {
+                String after = firstLine(result);
+                if ("null".equals(after) || "none".equals(after)) {
+                    after = "";
+                }
+                List<String> afterTokens = new ArrayList<>();
+                for (String t : after.split(",")) {
+                    if (!t.isEmpty()) afterTokens.add(t);
+                }
+                boolean ok = hide
+                        ? afterTokens.contains("clock")
+                                && afterTokens.contains("ongoing_activity")
+                        : !afterTokens.contains("clock")
+                                && (Prefs.hideStatusMedia(c)
+                                        || !afterTokens.contains(
+                                                "ongoing_activity"));
+                boolean again;
                 synchronized (ShizukuHelper.class) {
-                    leftStatusHidden = hide;
                     leftStatusBusy = false;
+                    leftStatusApplied = ok ? hide : null;
+                    leftStatusLastVerifyMs =
+                            android.os.SystemClock.uptimeMillis();
+                    leftStatusDiag = "設定=" + (hide ? "消す" : "消さない")
+                            + " / Shizuku=許可"
+                            + " / icon_blacklist="
+                            + (after.isEmpty() ? "(空)" : after)
+                            + " / 結果=" + (ok ? "適用OK" : "適用NG・再試行します")
+                            + "（" + nowHms() + "）"
+                            + (hide && ok
+                                    ? " ※値が入っても表示が消えない場合は"
+                                            + "One UI側の反映待ちの可能性。"
+                                            + "端末再起動で反映される場合あり"
+                                    : "");
+                    again = leftStatusDesired != hide;
+                }
+                if (again) {
+                    Context ctx;
+                    boolean want;
+                    synchronized (ShizukuHelper.class) {
+                        ctx = leftStatusContext;
+                        want = leftStatusDesired;
+                        leftStatusLastVerifyMs = 0L;
+                    }
+                    if (ctx != null) {
+                        setLeftStatusHiddenWhilePlaying(ctx, want);
+                    }
                 }
             });
         });
